@@ -66,10 +66,20 @@ jobs:
           bin/workspace-query summary --wait
           # Read the entire response, including workspace-query's final newline.
           bin/workspace-query config | grep -F "opencode" >/dev/null
-          for page in health health-rollback files reveal screenshots processes startup maintenance workspaces power dictation; do
+          get_page() {
             printf 'X-Workspace-Key: %s\n' "$(cat "$HOME/.local/share/workstation/service/key")" |
-              curl -q --noproxy '*' -fsS --header @- "http://127.0.0.1:47651/v1/$page" |
-              awk -F '\t' 'NR == 1 && NF != 2 {exit 1} NR > 1 && NF != 6 {exit 1} END {if (NR < 2) exit 1}'
+              curl -q --noproxy '*' -fsS --header @- "http://127.0.0.1:47651/v1/$1"
+          }
+          # An empty standalone home must not expose the service checkout as a location.
+          get_page files | awk -F '\t' 'NF != 2 || $1 != "Files" {exit 1} END {if (NR != 1) exit 1}'
+          mkdir "$HOME/Projects"
+          for page in health health-rollback files reveal screenshots processes startup maintenance workspaces power dictation; do
+            echo "Checking $page"
+            get_page "$page" | awk -F '\t' -v page="$page" '
+              NR == 1 && NF != 2 {exit 1}
+              NR > 1 && NF != 6 {exit 1}
+              page == "files" && NR == 2 && $2 != "Projects" {exit 1}
+              END {if (NR < 2 || (page == "files" && NR != 2)) exit 1}'
           done
           kill -0 "$pid"
       - name: Test private files, CLI, desktop adapters and search
