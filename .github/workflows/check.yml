@@ -14,7 +14,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Linux dependencies
@@ -32,8 +32,10 @@ jobs:
           fi
       - name: Check standalone setup and command rollback
         run: |
-          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
-          export HOME="$(mktemp -d)"
+          # The installer requires a physical HOME. Bare mktemp can use /var on macOS.
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          HOME=$(mktemp -d "$TMPDIR/workstation-setup.XXXXXXXX")
+          export TMPDIR HOME
           bin/workspace setup --host
           test ! -e "$HOME/.local"
           bin/with-blood --fetch bash -euc '
@@ -53,13 +55,17 @@ jobs:
           python3 -I tests/reveal-service.py
       - name: Check the local service and workstation setup
         run: |
-          export HOME="$(mktemp -d)"
+          set -o pipefail
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          HOME=$(mktemp -d "$TMPDIR/workstation-service.XXXXXXXX")
+          export TMPDIR HOME
           bin/workspace-pair
           bin/workspace-service --run &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           bin/workspace-query summary --wait
-          bin/workspace-query config | grep -q "opencode"
+          # Read the entire response, including workspace-query's final newline.
+          bin/workspace-query config | grep -F "opencode" >/dev/null
           for page in health health-rollback files reveal screenshots processes startup maintenance workspaces power dictation; do
             printf 'X-Workspace-Key: %s\n' "$(cat "$HOME/.local/share/workstation/service/key")" |
               curl -q --noproxy '*' -fsS --header @- "http://127.0.0.1:47651/v1/$page" |
@@ -68,8 +74,9 @@ jobs:
           kill -0 "$pid"
       - name: Test private files, CLI, desktop adapters and search
         run: |
-          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
-          export HOME="$(mktemp -d)"
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          HOME=$(mktemp -d "$TMPDIR/workstation-tests.XXXXXXXX")
+          export TMPDIR HOME
           python3 -m unittest discover -s environments
           bash -n bootstrap.sh
           for script in bin/* lib/*.zsh tests/*.zsh tests/fixtures/*.zsh; do zsh -n "$script"; done

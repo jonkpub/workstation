@@ -481,9 +481,9 @@ be restarted if its plugin generation changed.
 install. The script uses Thorn when available. With `--host` or without
 Thorn it uses the host compiler. If needed it fetches a
 temporary Blood 0.0.28 release verified against `core/SHA256SUMS`.
-Even with `--no-sync`, a build may fetch dependencies. The underlying
-
-Sync, daily scheduling and Switchblade pairing each require an explicit flag.
+Builds may download dependencies. Project sync (`--sync`), daily scheduling
+(`--daily`) and Switchblade pairing (`--switchblade`) each require an explicit
+flag. The CLI installer leaves shell profiles and Git settings alone.
 
 **Dotfiles Config** and `workspace configs` use the active Blood profile.
 Opening a file validates the selected name against the planner first. Use
