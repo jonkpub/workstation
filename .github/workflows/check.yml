@@ -53,14 +53,8 @@ jobs:
           python3 -I tests/reveal-service.py
       - name: Check one-shot local queries and resident transport hold
         run: |
-          export HOME="$(cd "$(mktemp -d "$RUNNER_TEMP/workstation.XXXXXXXX")" && pwd -P)"
-          bin/workspace-query summary
-          bin/workspace-query config | grep "opencode" >/dev/null
-          for page in health health-rollback files screenshots processes startup maintenance workspaces power dictation; do
-            .build/workstation monitor "$PWD" "$page" no no |
-              awk -F '\t' 'NR == 1 && NF != 2 {exit 1} NR > 1 && NF != 6 {exit 1} END {if (NR < 2) exit 1}'
-          done
-          test ! -e "$HOME/.local/share/workstation/service/key"
+          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
+          zsh tests/local-query-test.zsh
       - name: Test private files, CLI, desktop adapters and search
         run: |
           export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
