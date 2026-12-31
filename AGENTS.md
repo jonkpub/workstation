@@ -58,7 +58,17 @@ provider without separate precise authorization and scope.
 
 Keep tracked files source-only. Preview the [storage contract](docs/storage-layout.md)
 with `workspace storage plan` or `workspace cache gc --plan`; both are
-read-only diagnostics, not a cleanup authorization. Do not add new build
+read-only diagnostics, not a cleanup authorization. The separate Linux
+scratch admission preview is `workspace storage stage --bytes N`; an
+explicit `--apply` reserves an empty private stage only, never a build or
+cleanup. Keep the single canonical scratch root, bound admission authority
+and append-only lease ledger; never relocate, rekey, replace or remove
+them to evade reservations. For future managed jobs preview a separate
+memory commitment with `--memory-bytes N`; unknown or stale pressure
+holds. Do not launch, release, delete or activate a workload solely on
+the reservation receipt. Actual workload integration and OS-level limits
+require separate review. Mac admission remains held before any path
+probe until its own native admission worker is verified. Do not add new build
 output, compilers, package caches, logs or machine state to the repository.
 Prefer a verified compatible user-managed toolchain, otherwise a versioned
 workstation-owned installation. Never move or prune another package

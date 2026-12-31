@@ -1,0 +1,61 @@
+namespace workstation
+
+/// Pure native planner policy. Bootstrap samples/locks in host Python before
+/// any compiler is installed. No filesystem or process effects here.
+priv fn resource_fits(available: u64, floor: u64, unmanaged: u64, committed: u64,
+                     requested: u64, overhead: u64) -> bool {
+    if floor > available { return false }
+    let left = available - floor
+    if unmanaged > left { return false }
+    left = left - unmanaged
+    if committed > left { return false }
+    left = left - committed
+    if requested > left { return false }
+    left = left - requested
+    overhead <= left
+}
+
+/// Measured allocated bytes have already reduced filesystem free space.
+/// Reject overdrawn commitments; charge only their remaining capacity.
+priv fn scratch_fits(free: u64, reserved: u64, allocated: u64, requested: u64) -> bool {
+    if allocated > reserved { return false }
+    resource_fits(free, 536870912, 134217728, reserved - allocated, requested, 65536)
+}
+
+/// Until a native job monitor attributes consumption, charge full memory
+/// commitments. A stale/missing/foreign-scope pressure sample cannot admit.
+priv fn memory_fits(host_available: u64, cgroup_available: u64, committed: u64,
+                   requested: u64, known_fresh_scope: bool, some_psi: u64, full_psi: u64) -> bool {
+    if !known_fresh_scope || some_psi > 1000 || full_psi > 100 { return false }
+    let available = if host_available < cgroup_available { host_available } else { cgroup_available }
+    resource_fits(available, 536870912, 268435456, committed, requested, 0)
+}
+
+test "governor disk charges remaining reservation once" {
+    let reserved: u64 = 1073741824
+    let consumed: u64 = 536870912
+    let requested: u64 = 134217728
+    let boundary: u64 = 1342242816
+    assert scratch_fits(boundary, reserved, consumed, requested)
+    assert !scratch_fits(boundary - 1, reserved, consumed, requested)
+    assert !scratch_fits(boundary, reserved, 0, requested)
+    assert !scratch_fits(boundary, reserved, reserved + 1, requested)
+}
+
+test "governor pressure, cgroup, and memory commitment gates" {
+    let cap: u64 = 1879048192
+    let half: u64 = 536870912
+    assert memory_fits(4294967296, cap, half, half, true, 1000, 100)
+    assert !memory_fits(4294967296, cap - 1, half, half, true, 1000, 100)
+    assert !memory_fits(cap - 1, 4294967296, half, half, true, 1000, 100)
+    assert !memory_fits(cap, cap, half, half, false, 0, 0)
+    assert !memory_fits(cap, cap, half, half, true, 1001, 0)
+    assert !memory_fits(cap, cap, half, half, true, 0, 101)
+}
+
+test "governor arithmetic rejects overflowing charge sums" {
+    let maximum: u64 = 18446744073709551615
+    assert resource_fits(maximum, maximum, 0, 0, 0, 0)
+    assert !resource_fits(maximum, maximum, 1, 0, 0, 0)
+    assert !resource_fits(maximum, 1, 0, maximum, 0, 0)
+}

@@ -76,6 +76,10 @@ darwin_storage() {
   fi
 }
 if [[ "$command_name" == (storage|cache) && "$OSTYPE" == darwin* ]]; then
+  if [[ "$command_name" == storage && "${1:-}" == stage ]]; then
+    print -u2 'Scratch admission held: native no-materialization guard unverified; no filesystem probe made.'
+    exit 2
+  fi
   darwin_storage "$command_name" "$@"
   exit $?
 fi
@@ -84,6 +88,10 @@ root="${0:A:h:h}"
 bin="$root/bin"
 # Linux diagnostics use original host Python, not checkout build binaries.
 if [[ "$command_name" == (storage|cache) ]]; then
+  if [[ "$command_name" == storage && "${1:-}" == stage ]]; then
+    shift
+    exec python3 -I -B "$root/lib/workspace_lease.py" "$@"
+  fi
   exec python3 -I -B "$root/lib/workspace_storage.py" "$command_name" "$@"
 fi
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
@@ -120,6 +128,7 @@ workspace switchblade --import ABSOLUTE_BUILD_DIR [--replace]
 workspace configs | edit NAME | switchblade [--preview | --apply | --refresh | --start | --show]
 workspace branches OWNER/REPO [--base BRANCH] [--apply] [--expect SHA]
 workspace storage [status|plan] [--profile desktop|headless|agent] [--json]
+workspace storage stage --bytes N [--memory-bytes N] [--plan|--apply] [--profile desktop|headless|agent] [--json]
 workspace cache status | cache gc --plan [--profile desktop|headless|agent] [--json]
 workspace apps [--apply] [--only TOOL]
 workspace apps [--apply] --only transfuse [--accept-license]
