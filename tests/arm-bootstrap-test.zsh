@@ -19,12 +19,12 @@ print '#!/bin/sh\nexit 90' > "$scratch/thorn"
 chmod +x "$scratch/thorn"
 for arch in aarch64 arm64; do
   plan=$(TEST_ARCH=$arch bash bootstrap.sh --preview)
-  [[ $plan == *'ARM64 Linux uses the terminal'* && $plan == *'systemd user service'* ]]
+  [[ $plan == *'ARM64 Linux uses the terminal'* && $plan == *'resident transport held'* ]]
   plan=$(TEST_ARCH=$arch bin/workspace setup)
-  [[ $plan == *'service and planner (host)'* ]]
+  [[ $plan == *'local Blood planner (host)'* ]]
   if TEST_ARCH=$arch bin/build-stack core; then exit 1; fi
 done
-[[ $(TEST_ARCH=x86_64 bash bootstrap.sh --preview) == *'Install Switchblade'* ]]
+[[ $(TEST_ARCH=x86_64 bash bootstrap.sh --preview) == *'Resident Switchblade transport held'* ]]
 [[ ! -e "$HOME/dotfiles" ]]
 [[ ! -e "$HOME/.local" ]]
 if TEST_ARCH=aarch64 bash bootstrap.sh --unexpected; then exit 1; fi
@@ -38,7 +38,7 @@ for entry in workspace workspace-switchblade; do
   args=(--apply)
   if [[ $entry == workspace ]]; then args=(setup --host --no-sync --switchblade --apply); fi
   if TEST_ARCH=x86_64 PATH="$scratch" "$scratch/checkout/bin/$entry" "${args[@]}" >"$scratch/check" 2>&1; then exit 1; fi
-  grep -Fq 'Missing python3' "$scratch/check"
+  grep -Fq 'Resident transport held' "$scratch/check"
   [[ ! -e "$scratch/checkout/.build" && ! -e "$HOME/.local" ]]
 done
-print 'Desktop Python prerequisites passed'
+print 'Resident setup refuses before build or installation'

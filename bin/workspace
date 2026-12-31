@@ -87,9 +87,6 @@ if [[ "$command_name" == (storage|cache) ]]; then
   exec python3 -I -B "$root/lib/workspace_storage.py" "$command_name" "$@"
 fi
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-config="$HOME/.config/switchblade"
-if [[ -n ${SWITCHBLADE_HOME:-} ]]; then config="$SWITCHBLADE_HOME/config"; fi
-paired="$config/extensions/dotfiles/plugin.wasm"
 arm_cli=no
 if [[ $OSTYPE == linux* && $(uname -m) == (aarch64|arm64) ]] && ! (( $+commands[switchblade] )); then
   arm_cli=yes
@@ -172,9 +169,6 @@ case "$command_name" in
           exec "$root/.build/workstation" control "$root" "${1#--}-$2" ;;
       esac
     fi
-    if [[ $# == 0 && $arm_cli == no && -f $paired && ( $(uname) == Darwin || -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ) ]]; then
-      exec "$bin/workspace-switchblade" --open "$command_name"
-    fi
     if [[ $# -gt 0 && $1 == --text ]]; then shift; fi
     if [[ $# -gt 0 && $argv[-1] == --text ]]; then shift -p; fi
     (( $# == 0 )) || [[ $command_name == (files|screenshots|power) && $# == 1 ]] || exit 2
@@ -190,16 +184,8 @@ case "$command_name" in
     if [[ $# == 0 && ( $arm_cli == yes || ( "$(uname -s)" == Linux && -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ) ) ]]; then
       exec "$bin/workspace-action" picker
     fi
-    if (( $# == 0 )); then
-      if [[ -f $paired ]]; then exec "$bin/workspace-switchblade" --open integrations; fi
-      exec "$bin/dev-stack" dashboard --text --tab integrations
-    fi
-    exec "$bin/dev-stack" dashboard --tab integrations "$@" ;;
-  dashboard)
-    if [[ $arm_cli == yes || ! -f $paired ]]; then exec "$bin/dev-stack" dashboard --text "$@"; fi
-    if (( $# == 0 )); then exec "$bin/workspace-switchblade" --open status; fi
-    if [[ $# == 2 && "$1" == --tab ]]; then exec "$bin/workspace-switchblade" --open "$2"; fi
-    exec "$bin/dev-stack" dashboard "$@" ;;
+    exec "$bin/dev-stack" dashboard --tab integrations --text "$@" ;;
+  dashboard) exec "$bin/dev-stack" dashboard --text "$@" ;;
   configs|edit) exec "$bin/dev-stack" "$command_name" "$@" ;;
   updates) exec "$bin/dev-stack" dashboard --text "$@" ;;
   sync) (( $# == 0 )) || exit 2; exec "$bin/schedule-stack" --run ;;
@@ -248,6 +234,10 @@ for arg in "$@"; do
   esac
 done
 
+if [[ "$switchblade" == yes ]]; then
+  print -u2 'Resident transport held: mutual authentication unavailable; omit --switchblade.'
+  exit 1
+fi
 cd "$root"
 entries=(bin/workspace bin/dev-stack bin/refresh-system-map bin/agent-context bin/agent-exchange bin/new-agent-project)
 command -v python3 >/dev/null || { print -u2 'Missing python3'; exit 1; }
@@ -276,12 +266,12 @@ if [[ $prebuilt == yes ]]; then
   python3 -I lib/native_package.py --verify
   print 'Use the verified native package without compiling.'
 else
-  print "Build the Blood service and planner ($builder) with Git and SQLite."
+  print "Build the local Blood planner ($builder) with Git and SQLite."
 fi
 print "Link these commands without changing shell or Git settings."
 if [[ "$skip_sync" == no ]]; then print "Enroll this checkout and sync public upstream metadata."; fi
 if [[ "$daily" == yes ]]; then print "Enable the daily user job."; fi
-if [[ "$switchblade" == yes ]]; then print "Pair the imported extension with an installed Switchblade launcher and enable the local service."; fi
+print "Resident Switchblade integration held pending mutual authentication."
 [[ "$HOME" == /* && "$HOME" != / && -d "$HOME" && "${HOME:A}" == "$HOME" ]] || exit 1
 for dir in "$HOME/.local" "$HOME/.local/bin" "$HOME/.local/share" "$HOME/.local/state" "$root/.build"; do
   [[ ! -L "$dir" && ( ! -e "$dir" || -d "$dir" ) ]] || { print -u2 "Unsafe folder $dir"; exit 1; }
@@ -301,7 +291,6 @@ for dir in "$HOME/.local" "$HOME/.local/bin" "$HOME/.local/share" "$HOME/.local/
 done
 required=(git sqlite3 perl curl)
 for tool in "${required[@]}"; do command -v "$tool" >/dev/null || { print -u2 "Missing $tool"; exit 1; }; done
-if [[ "$switchblade" == yes ]]; then bin/workspace-switchblade --preview; fi
 if [[ $prebuilt == no ]]; then
   if [[ "$builder" == Thorn ]]; then
     bin/build-stack core
@@ -310,6 +299,10 @@ if [[ $prebuilt == no ]]; then
   fi
 else
   .build/workstation traversal-policy >/dev/null
+  [[ $(.build/workstation local-query-policy) == local-query-v2 ]] || {
+    print -u2 'Prebuilt package predates resident transport hold; refuse activation.'
+    exit 1
+  }
 fi
 links link
 if [[ "$skip_sync" == no ]]; then
@@ -320,6 +313,5 @@ if [[ "$skip_sync" == no ]]; then
     print -u2 'Upstream sync is incomplete. Retry with workspace sync.'
   fi
 fi
-if [[ "$switchblade" == yes ]]; then bin/workspace-switchblade --apply; fi
 if [[ "$daily" == yes ]]; then bin/schedule-stack --apply; fi
 print 'Ready. Try workspace health --text, workspace updates or workspace configs.'

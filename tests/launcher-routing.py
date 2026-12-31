@@ -1,7 +1,7 @@
 """Opt-in desktop smoke test against an installed Switchblade executable.
 
-Use a private home, synthetic roots, a blocked-off loopback port and a hidden
-development host. Only reindex the synthetic store. Never use live settings.
+Use a private home, synthetic roots and a hidden development host. Only load
+the current unpaired, no-HTTP guest template. Never use live settings.
 """
 import hashlib
 import json
@@ -10,10 +10,10 @@ from pathlib import Path
 import re
 import secrets
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
+import tomllib
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +24,7 @@ COMMANDS = {
 }
 
 
-def main(host, tmp, port):
+def main(host, tmp):
     base = tmp / "h"
     state = base / "s"
     sock = state / "control.sock"
@@ -64,29 +64,19 @@ def main(host, tmp, port):
     shutil.copyfile(ROOT / "lib/workspace-launcher.py", launcher)
     shutil.copyfile(ROOT / "lib/workspace_pair.py", tree / "lib/workspace_pair.py")
     shutil.copyfile(ROOT / "lib/private_files.py", tree / "lib/private_files.py")
-    # Compare the installed manifest against a copy with this fixture's
-    # endpoint. The reserved socket never listens or accepts connections.
-    endpoint = b"127.0.0.1:47651"
-    mock = f"127.0.0.1:{port}".encode()
+    # The resident transport is held. Verify the exact newly built static
+    # guest receipt, no HTTP capability, no endpoint or reusable key marker.
+    # Do not generate a key, pair a module, reserve a TCP port or launch a
+    # legacy installed pack. Host routing still exercises the offline guest.
     manifest = (ROOT / ".build/switchblade/switchblade.toml").read_bytes()
     module = (ROOT / ".build/switchblade/switchblade-template.wasm").read_bytes()
-    marker = b"DOTFILES_LOCAL_KEY_V1".ljust(64, b"~")
-    assert len(mock) == len(endpoint) and port != 47651
-    assert manifest.count(endpoint) == module.count(endpoint) == module.count(marker) == 1
-    for location in [sources, pack]:
-        (location / "switchblade.toml").write_bytes(manifest.replace(endpoint, mock))
-    service = base / ".local/share/workstation/service"
-    service.mkdir(parents=True, mode=0o700)
-    key = secrets.token_hex(32).encode()
-    (service / "key").write_bytes(key)
-    updated = module.replace(endpoint, mock)
-    (pack / "plugin.wasm").write_bytes(updated.replace(marker, key))
-    digest = hashlib.sha256(updated).hexdigest()
-    checksum = hashlib.sha256((pack / "switchblade.toml").read_bytes()).hexdigest()
-    (service / "plugin.sha256").write_text(f"{digest} {checksum}\n")
+    assert not tomllib.loads(manifest.decode())["capabilities"].get("http")
+    assert b"127.0.0.1:47651" not in module and b"DOTFILES_LOCAL_KEY_V1" not in module
     tag, revision, original_digest = (ROOT / ".build/switchblade/switchblade-sdk").read_text().split()
     assert original_digest == hashlib.sha256(module).hexdigest()
-    (tree / ".build/switchblade/switchblade-sdk").write_text(f"{tag} {revision} {digest}\n")
+    for location in (sources, pack):
+        (location / "switchblade.toml").write_bytes(manifest)
+    (pack / "plugin.wasm").write_bytes(module)
     token = secrets.token_hex(8)
     for i, parent in enumerate(["core", "docs", "cache", "core/.hidden", "docs/node_modules"]):
         folder = tree / parent
@@ -131,7 +121,7 @@ def main(host, tmp, port):
             assert status["files"] == 2, ("custom root count", status["files"])
             attempt = subprocess.run([sys.executable, "-I", launcher, host, "--start"],
                                      env=env, capture_output=True, timeout=8)
-            assert attempt.returncode and b"Unverified Switchblade" in attempt.stderr
+            assert attempt.returncode and b"Resident transport held" in attempt.stderr
             for slug, (title, builtin) in COMMANDS.items():
                 assert "ext:dotfiles/" + slug in keys("Dotfiles " + slug.capitalize())
                 supported = sys.platform == "darwin" or slug == "files"
@@ -175,41 +165,11 @@ def main(host, tmp, port):
     route("--rollback", home_token, "--quit-confirmed", home=True)
     assert widgets.read_bytes() == layout and settings.read_bytes() == baseline
     verify(False)
-    # An unmanaged dev host may restore a previous query or visible state.
-    # Remove only this test's own dev session after verifying the refusal.
-    session = state / "dev-session.tsv"
-    session.touch(exist_ok=True)
+    # The managed launcher also refuses after offline routing and rollback.
     attempt = subprocess.run([sys.executable, "-I", launcher, host, "--start"],
                              env=env, capture_output=True, timeout=8)
-    assert attempt.returncode and b"development session" in attempt.stderr
-    session.unlink()
-    try:
-        for _ in range(2):  # Cold start and verified reuse.
-            subprocess.run([sys.executable, "-I", launcher, host, "--start"],
-                           env=env, timeout=18, check=True)
-        assert ctl("status")["files"] == 0
-        for parent in ["cache", "core/.hidden", "docs/node_modules", "docs"]:
-            (tree / parent / "added.md").write_text("test\n")
-        (tree / "core/generated").mkdir()
-        (tree / "core/generated/output.md").write_text("test\n")
-        (tree / "docs/credentials.json").write_text("{}\n")
-        assert not any(t.startswith("file:") for t in keys(token))
-        # Exercise a full rescan after creating out-of-policy names.
-        result = ctl("run", "cmd:reindex_files")
-        assert result["key"] == "cmd:reindex_files"
-        end = time.monotonic() + 3
-        while time.monotonic() < end:
-            assert ctl("status")["files"] == 0, "Managed launcher unexpectedly indexed files"
-            time.sleep(0.25)
-        assert not ctl("status")["visible"]
-        print("Managed startup, peer verification, empty native index and rescan passed")
-    finally:
-        if sock.is_socket():
-            ctl("quit")
-            end = time.monotonic() + 8
-            while sock.is_socket() and time.monotonic() < end:
-                time.sleep(0.05)
-            assert not sock.is_socket()
+    assert attempt.returncode and b"Resident transport held" in attempt.stderr
+    assert not (base / ".local/share/workstation/service/key").exists()
     assert widgets.read_bytes() == layout
     print("Real host routing, widget order and exact settings rollback passed")
 
@@ -218,6 +178,5 @@ if __name__ == "__main__":
     if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
         sys.exit("usage: python3 -I tests/launcher-routing.py ABSOLUTE_HOST_EXECUTABLE")
     os.umask(0o077)
-    with tempfile.TemporaryDirectory() as directory, socket.socket() as hold:
-        hold.bind(("127.0.0.1", 0))
-        main(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve(), hold.getsockname()[1])
+    with tempfile.TemporaryDirectory() as directory:
+        main(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())

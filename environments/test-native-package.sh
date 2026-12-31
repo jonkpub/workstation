@@ -24,6 +24,8 @@ bin/workspace setup --prebuilt
 test ! -e "$HOME/.local"
 bin/workspace setup --prebuilt --apply
 workspace configs --json >/dev/null
+bin/workspace-query summary >/dev/null
+python3 -I tests/reveal-service.py
 workspace setup --unlink --apply
 test ! -L "$HOME/.local/bin/workspace"
 [[ ! -e $HOME/unexpected && ! -e $HOME/.local/share/workstation/service ]]

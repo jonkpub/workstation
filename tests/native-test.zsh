@@ -21,21 +21,8 @@ git -C project add a.blood
 monitor() { "$ws" monitor "$root" "$1" yes yes "${@:2}"; }
 "$root/bin/workspace-service" --check >/dev/null
 [[ ! -e $HOME/.local ]]
-"$root/bin/workspace-pair"
-key=$HOME/.local/share/workstation/service/key
-cp "$key" saved
-"$root/bin/workspace-pair"
-cmp saved "$key"
-chmod 644 "$key"
-if "$root/bin/workspace-pair"; then exit 1; fi
-chmod 600 "$key"
-ln "$key" duplicate
-if "$root/bin/workspace-pair"; then exit 1; fi
-unlink duplicate
-chmod 755 "$key:h"
-if "$root/bin/workspace-pair"; then exit 1; fi
-chmod 700 "$key:h"
-"$root/bin/workspace-pair"
+if "$root/bin/workspace-pair" >/dev/null 2>&1; then exit 1; fi
+[[ ! -e "$HOME/.local" ]]
 # Darwin deliberately refuses external Git/manifest inspection until its
 # traversal policy extends to child processes. Exercise the refusal here.
 if [[ $OSTYPE == darwin* ]]; then

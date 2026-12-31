@@ -15,7 +15,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from workspace_pair import check_host, installed, native_env, native_probe
+from workspace_pair import check_host, native_env, native_probe
 VIEWS = frozenset("todos apps files reveal screenshots processes workspaces power health maintenance "
                   "startup dictation status review projects upstreams config integrations toolchain".split())
 UNVERIFIED = "Unverified Switchblade instance. Quit it yourself, then run workspace switchblade --start."
@@ -152,58 +152,8 @@ def managed(host, index, path, pair, custom):
         raise
 
 
-def main(host, mode, view=""):
-    require((mode in ("--start", "--show") and not view) or (mode == "--open" and view in VIEWS),
-            "Invalid launcher request.")
-    require(not os.environ.get("SWITCHBLADE_CONTROL_SOCK"), "Custom control sockets are unsupported.")
-    raw_home = os.environ.get("HOME", "")
-    custom = os.environ.get("SWITCHBLADE_HOME") or ""
-    for raw in (raw_home, custom or raw_home):
-        p = Path(raw)
-        require(p.is_absolute() and p != Path("/") and raw == str(p.resolve())
-                and raw == raw.strip() and raw.isprintable() and "\\" not in raw,
-                "Invalid launcher directory.")
-    default = Path.home() / ".local/share/switchblade"
-    folder = Path(custom) if custom else default
-    require(not custom or (Path.home() in folder.parents and folder != default),
-            "Use a dedicated Switchblade store below HOME.")
-    config = folder / "config" if custom else Path.home() / ".config/switchblade"
-    require(folder.resolve() == folder, "Redirected launcher directory.")
-    path = folder / "control.sock"
-    require(len(os.fsencode(path)) < (104 if sys.platform == "darwin" else 108), "Launcher path too long.")
-    pair = installed(config)
-    folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-    lock = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(lock)
-        require(info.st_uid == os.geteuid() and not info.st_mode & 0o022)
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        index = empty_index(folder)
-        pid = managed(Path(host).resolve(strict=True), index, path, pair, custom)
-        require(installed(config) == pair)
-    finally:
-        os.close(lock)
-    if mode == "--show":
-        control(path, pid, "show")
-    elif mode == "--open":
-        # Run may fall back to a web search. Require the exact extension
-        # command to be present. Never pass file paths or free-form queries.
-        target = "ext:dotfiles/" + view
-        label = {"status": "System", "todos": "To-dos", "toolchain": "Toolbelt"}.get(view, view.capitalize())
-        rows = control(path, pid, "search", query="Dotfiles " + label, limit=50)
-        require(any(r.get("kind") == "extension" and r.get("key") == target for r in rows), "Dotfiles command unavailable. Check extension.")
-        result = control(path, pid, "run", command=target, reveal=True)
-        require(result.get("kind") == "extension" and result.get("key") == target,
-                "Check the Switchblade extension and its permissions.")
-
+def main(*_args):
+    raise RuntimeError("Resident transport held: mutual authentication unavailable; managed launcher disabled.")
 
 if __name__ == "__main__":
-    os.umask(0o077)
-    try:
-        main(*sys.argv[1:])
-    except RuntimeError as error:
-        sys.exit(str(error))
-    except ValueError as error:
-        sys.exit(str(error) if type(error) is ValueError else "Invalid launcher response.")
-    except (OSError, subprocess.SubprocessError, TypeError, KeyError, AttributeError, OverflowError):
-        sys.exit("Unable to verify Switchblade. Check its installation, control socket and permissions.")
+    sys.exit("Resident transport held: mutual authentication unavailable; managed launcher disabled.")

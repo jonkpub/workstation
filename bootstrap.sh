@@ -10,8 +10,8 @@ case ${1:---preview} in
 esac
 (( $# <= 1 )) || exit 2
 case "$(uname -sm)" in
-  'Linux aarch64'|'Linux arm64') echo 'ARM64 Linux uses the terminal; the systemd user service is optional.' ;;
-  'Linux x86_64'|'Darwin arm64') echo 'The terminal is the default. Install Switchblade separately if wanted.' ;;
+  'Linux aarch64'|'Linux arm64') echo 'ARM64 Linux uses the terminal; resident transport held.' ;;
+  'Linux x86_64'|'Darwin arm64') echo 'The terminal is the default. Resident Switchblade transport held.' ;;
   *) echo 'Unsupported Blood build platform' >&2; exit 1 ;;
 esac
 echo 'Requires Git, Zsh, SQLite, Perl, Python 3, curl and Clang 16+. Missing Blood is fetched for this build only.'
