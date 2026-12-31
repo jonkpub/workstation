@@ -15,9 +15,14 @@ case "$1" in
 esac
 SH
 chmod +x "$scratch/uname"
+print '#!/bin/sh\nexit 90' > "$scratch/thorn"
+chmod +x "$scratch/thorn"
 for arch in aarch64 arm64; do
   plan=$(TEST_ARCH=$arch bash bootstrap.sh --preview)
   [[ $plan == *'ARM64 Linux uses the terminal'* && $plan == *'resident transport held'* ]]
+  plan=$(TEST_ARCH=$arch bin/workspace setup)
+  [[ $plan == *'local Blood planner (host)'* ]]
+  if TEST_ARCH=$arch bin/build-stack core; then exit 1; fi
 done
 [[ $(TEST_ARCH=x86_64 bash bootstrap.sh --preview) == *'Resident Switchblade transport held'* ]]
 [[ ! -e "$HOME/dotfiles" ]]

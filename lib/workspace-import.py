@@ -32,7 +32,7 @@ def snapshot(folder, *, installed=False):
     require(not tomllib.loads(manifest.decode())["capabilities"].get("http"),
             "resident HTTP capability held")
     require(wasm.startswith(b"\0asm\1\0\0\0") and b"DOTFILES_LOCAL_KEY_V1" not in wasm
-            and b"127.0.0.1:47651" not in wasm, "expected a static no-HTTP WebAssembly template")
+            and b"127.0.0.1:47651" not in wasm and b"X-Workspace-Key" not in wasm, "expected a static no-HTTP WebAssembly template")
     require(identity(folder) == info, folder)
     return result
 

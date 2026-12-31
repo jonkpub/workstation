@@ -25,6 +25,8 @@ generate DOTFILES_LOCAL_KEY_V1
 reject import_template
 generate 127.0.0.1:47651
 reject import_template
+generate X-Workspace-Key
+reject import_template
 generate one
 ln -s "$source" "$tmp/redirect"
 reject "$root/bin/workspace" switchblade --import "$tmp/redirect"

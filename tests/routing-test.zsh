@@ -15,7 +15,7 @@ fixture="$tmp/repo"
 mkdir -p "$fixture"/{bin,lib,.build/switchblade}
 cp "$repo/bin/workspace" "$fixture/bin/"
 cp "$repo/lib/workspace-routing.py" "$fixture/lib/"
-print 'fixture' > "$fixture/.build/switchblade/switchblade.toml"
+cp "$repo/tests/fixtures/routing-offline-manifest.toml" "$fixture/.build/switchblade/switchblade.toml"
 cp "$fixture/.build/switchblade/switchblade.toml" "$pack/"
 printf '\000asm\001\000\000\000' > "$pack/plugin.wasm"
 printf '# switchblade-overrides v2\n# keep me\nP\tcmd:keep_awake\t0\nA\tother\tcmd:search_files\nW\t1\n' > "$tmp/base"
@@ -30,6 +30,40 @@ preview=$(route $args)
 token=${preview##*DIGEST }
 [[ ${#token} == 64 ]]
 cmp "$tmp/base" "$file"
+# A previously imported legacy template can match the installed legacy pack.
+# Neither that equality nor a valid earlier preview may authorize routing.
+source_manifest="$fixture/.build/switchblade/switchblade.toml"
+cp "$source_manifest" "$tmp/held-manifest"
+printf 'SWITCHBLADE_WIDGETS_V1\nSLOT\ttimer\t1\n' > "$cfg/widgets.tsv"
+cp "$cfg/widgets.tsv" "$tmp/held-layout"
+widget_preview=$(route --home)
+widget_token=${widget_preview##*DIGEST }
+pin_preview=$(route --pin files)
+old_pin_token=${pin_preview##*DIGEST }
+legacy_refusals() {
+  reject route $args
+  reject route $args --apply "$token" --quit-confirmed
+  reject route --pin files
+  reject route --pin files --apply "$old_pin_token" --quit-confirmed
+  reject route --home
+  reject route --home --apply "$widget_token" --quit-confirmed
+  cmp "$tmp/base" "$file"
+  cmp "$tmp/held-layout" "$cfg/widgets.tsv"
+  [[ ! -e "$SWITCHBLADE_HOME/cache" ]]
+}
+sed '/^\[capabilities\]/a\
+http = ["http://127.0.0.1:47651"]
+' "$tmp/held-manifest" > "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
+legacy_refusals
+cp "$tmp/held-manifest" "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
+for marker in DOTFILES_LOCAL_KEY_V1 '127.0.0.1:47651' X-Workspace-Key; do
+  printf '\000asm\001\000\000\000%s' "$marker" > "$pack/plugin.wasm"
+  legacy_refusals
+done
+printf '\000asm\001\000\000\000' > "$pack/plugin.wasm"
+rm "$cfg/widgets.tsv"
 apply=(--apply "$token" --quit-confirmed)
 undo=(--rollback "$token" --quit-confirmed)
 reject route $args --apply "$token"
@@ -96,8 +130,12 @@ reject route $args $apply
 sed 's/keep me/changed/' "$tmp/applied" > "$file"
 reject route $args $undo
 cat "$tmp/applied" > "$file"
+printf 'legacy matching manifest\n' > "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
 route $args $undo
 cmp "$tmp/base" "$file"
+cp "$tmp/held-manifest" "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
 contended $args $apply
 mv "$lock" "$tmp/saved-lock"
 ln -s "$tmp/saved-lock" "$lock"
@@ -153,8 +191,12 @@ grep -q 'manually in Switchblade' "$tmp/error"
 reject route $pins
 cmp "$tmp/resaved" "$file"
 cat "$tmp/personal" "$tmp/pins" > "$file"
+printf 'legacy matching manifest\n' > "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
 route $pins --rollback "$pin_token" --quit-confirmed
 cmp "$tmp/personal" "$file"
+cp "$tmp/held-manifest" "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
 printf '# switchblade-overrides v2\nP\tcmd:clipboard\t0\nA\tshots\text:dotfiles/screenshots\nH\tcmd:clipboard\t3\t9\t⌘⇧V\nK\topt+space\n' > "$tmp/clean"
 for bad in $'P\tcmd:search_files\t1' $'P\text:dotfiles/files\t1' \
            $'P\tcmd:other\t' $'P\tcmd:other\t-1' $'P\tcmd:other\t 1' \
@@ -231,8 +273,12 @@ reject route --home --rollback "$home_digest.0" --quit-confirmed
 print '# edited' >> "$widget_path"
 reject route --home --rollback "$home_digest" --quit-confirmed
 cp "$tmp/new-layout" "$widget_path"
+printf 'legacy matching manifest\n' > "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
 route --home --rollback "$home_digest" --quit-confirmed
 cmp "$tmp/layout" "$widget_path"
+cp "$tmp/held-manifest" "$source_manifest"
+cp "$source_manifest" "$pack/switchblade.toml"
 cmp "$tmp/clean" "$file"
 cp "$tmp/base" "$file"
 mkdir -p "$HOME/.local/share/switchblade/config"

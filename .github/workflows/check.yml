@@ -1,20 +1,41 @@
 name: Workstation
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: workstation-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  targets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      os: ${{ steps.select.outputs.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        run: python3 -I lib/ci_targets.py >> "$GITHUB_OUTPUT"
   verify:
+    needs: targets
+    if: needs.targets.outputs.os != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(needs.targets.outputs.os) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 35
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Linux dependencies
@@ -32,11 +53,16 @@ jobs:
           fi
       - name: Check standalone setup and command rollback
         run: |
-          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
-          export HOME="$(cd "$(mktemp -d "$RUNNER_TEMP/workstation.XXXXXXXX")" && pwd -P)"
+          # The installer requires a physical HOME. Bare mktemp can use /var on macOS.
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          HOME=$(mktemp -d "$TMPDIR/workstation-setup.XXXXXXXX")
+          export TMPDIR HOME
           bin/workspace setup --host
           test ! -e "$HOME/.local"
+          if [[ "$RUNNER_OS" == Linux ]]; then export BLOOD_CPU=generic; fi
           bin/with-blood --fetch bash -euc '
+            mkdir "$RUNNER_TEMP/blood-notices"
+            cp "$(dirname "$(command -v blood)")"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$RUNNER_TEMP/blood-notices/"
             bin/workspace setup --host --apply
             (cd core && blood lint)
             zsh tests/traversal-policy-test.zsh --failure-build
@@ -57,10 +83,23 @@ jobs:
           zsh tests/local-query-test.zsh
       - name: Test private files, CLI, desktop adapters and search
         run: |
-          export TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)"
-          export HOME="$(cd "$(mktemp -d "$RUNNER_TEMP/workstation.XXXXXXXX")" && pwd -P)"
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          HOME=$(mktemp -d "$TMPDIR/workstation-tests.XXXXXXXX")
+          export TMPDIR HOME
           python3 -m unittest discover -s environments
           bash -n bootstrap.sh
+          bash environments/test-compiler-cache.sh
           for script in bin/* lib/*.zsh tests/*.zsh tests/fixtures/*.zsh; do zsh -n "$script"; done
           for suite in tests/*.zsh; do echo "Running $suite"; zsh "$suite"; done
           git diff --exit-code
+      - name: Check the native download in another home
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then bin/build-workspace-window; fi
+          python3 -I lib/native_package.py --create "$RUNNER_TEMP/dist" "$RUNNER_TEMP/blood-notices"
+          bash environments/test-native-package.sh "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: workstation-${{ matrix.os == 'macos-15' && 'macos-arm64' || matrix.os == 'ubuntu-24.04-arm' && 'linux-arm64' || 'linux-x86_64' }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 14

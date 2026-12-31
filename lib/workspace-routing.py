@@ -10,6 +10,7 @@ import re
 import secrets
 import stat
 import sys
+import tomllib
 
 FILE = "overrides.tsv"
 WIDGETS = "widgets.tsv"
@@ -17,6 +18,8 @@ HOME_CARDS = ("plugin:dotfiles/apps", "plugin:dotfiles/review", "plugin:dotfiles
 HEADER = "# switchblade-overrides v2"
 DIR = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
 PACK = "ext:dotfiles"
+# Must match the reviewed offline template in workspace-import.py.
+MANIFEST = "e72436d79ab24ccd1946e5af6b845f5116a9abd141c377fe539a815429bc9cbb"
 BUILTINS = {"screenshots": "cmd:search_screenshots", "files": "cmd:search_files",
             "power": "cmd:keep_awake"}
 PANELS = set(BUILTINS) | {"apps", "todos", "review", "status", "health", "toolchain"}
@@ -128,9 +131,16 @@ def installed(fd):
     try:
         manifest = "switchblade.toml"
         source = Path(__file__).resolve().parents[1] / ".build/switchblade" / manifest
-        require(read(pack, manifest)[0] == source.read_bytes(), "installed manifest mismatch")
+        data = read(pack, manifest)[0]
+        require(hashlib.sha256(data).hexdigest() == MANIFEST, "unreviewed extension manifest")
+        require(not tomllib.loads(data.decode())["capabilities"].get("http"),
+                "resident HTTP capability held")
+        require(data == source.read_bytes(), "installed manifest mismatch")
         wasm = read(pack, "plugin.wasm", 64 << 20)[0]
-        require(wasm.startswith(b"\0asm\1\0\0\0"), "missing WebAssembly header")
+        require(wasm.startswith(b"\0asm\1\0\0\0")
+                and b"DOTFILES_LOCAL_KEY_V1" not in wasm
+                and b"127.0.0.1:47651" not in wasm and b"X-Workspace-Key" not in wasm,
+                "expected a static no-HTTP WebAssembly template")
     finally:
         os.close(pack)
 

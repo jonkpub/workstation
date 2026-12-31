@@ -1,10 +1,15 @@
 #!/bin/zsh -f
-# Reuse the pinned compiler or fetch it for one build, without changing PATH outside this process.
+# Prefer the requested compiler on PATH. The fallback shares only a verified
+# release archive; each build extracts a private copy and removes it on exit.
 emulate -LR zsh
 setopt errexit nounset pipefail
 export BLOOD_TOOLCHAIN=local
-if [[ "$1" == --fetch ]]; then shift
-elif [[ "$(blood --version 2>/dev/null || true)" == 'blood 0.0.28 '* ]]; then exec "$@"; fi
+fresh=no
+if [[ ${1:-} == --fetch ]]; then fresh=yes; shift; fi
+(( $# )) || { print -u2 'Usage: with-blood [--fetch] COMMAND [ARG...]'; exit 2; }
+if [[ $fresh == no && "$(blood --version 2>/dev/null || true)" == 'blood 0.0.28 '* ]]; then
+  exec "$@"
+fi
 root="${0:A:h:h}"
 case "$(uname -sm)" in
   'Linux x86_64') platform=linux-x86_64 ;;
@@ -13,14 +18,46 @@ case "$(uname -sm)" in
   *) print -u2 'No pinned Blood release for this host'; exit 1 ;;
 esac
 archive="blood-0.0.28-$platform.tar.gz"
-[[ ! -L "$root/.build" ]] || exit 1
-mkdir -p "$root/.build"
-work="$(mktemp -d "$root/.build/compiler.XXXXXXXX")"
-trap 'rm -rf -- "$work"' EXIT
-curl -q --retry 2 --proto '=https' --proto-redir '=https' -fsSL \
-  "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive" -o "$work/$archive"
-grep -F "  $archive" "$root/core/SHA256SUMS" > "$work/sum"
+zmodload zsh/stat
+typeset -A info
+directory() {
+  [[ $1 == /* && ${1:A} == "$1" && ! -L $1 ]] || return 1
+  (umask 077; mkdir -p -- "$1")
+  [[ -d $1 && -O $1 ]] || return 1
+  zstat -H info "$1"
+  (( (info[mode] & 8#22) == 0 ))
+}
+directory "$root/.build" || { print -u2 'Unsafe build directory.'; exit 1; }
+work=$(mktemp -d "$root/.build/compiler.XXXXXXXX")
+pending= cache=
+trap 'rm -rf -- "$work"; if [[ -n $pending ]]; then rm -f -- "$pending"; fi' EXIT
+awk -v file="$archive" '$2 == file {print $1 "  " file}' "$root/core/SHA256SUMS" > "$work/sum"
+[[ $(wc -l < "$work/sum") -eq 1 ]] || { print -u2 'Missing or ambiguous Blood checksum.'; exit 1; }
 verify=(shasum -a 256)
 if (( $+commands[sha256sum] )); then verify=(sha256sum); fi
-(cd "$work" && "${verify[@]}" -c sum && tar -xzf "$archive")
+if [[ $fresh == no ]]; then
+  parent=${XDG_CACHE_HOME:-$HOME/.cache}/jonkpub/blood
+  directory "$parent" || { print -u2 'Unsafe compiler cache. Use --fetch for an isolated download.'; exit 1; }
+  cache="$parent/$archive"
+  [[ ! -L $cache && ( ! -e $cache || ( -f $cache && -O $cache ) ) ]] || exit 1
+fi
+if [[ -n $cache && -f $cache ]]; then
+  # Check the private copy, never execute code out of the shared cache.
+  cp "$cache" "$work/$archive"
+  (cd "$work" && "${verify[@]}" -c sum) || {
+    print -u2 'Cached archive failed verification. Inspect it or retry with --fetch.'
+    exit 1
+  }
+else
+  curl -q --retry 2 --proto '=https' --proto-redir '=https' -fsSL \
+    "https://github.com/anomalyco/blood/releases/download/v0.0.28/$archive" -o "$work/$archive"
+  (cd "$work" && "${verify[@]}" -c sum)
+  if [[ -n $cache ]]; then
+    pending=$(mktemp "$parent/.archive.XXXXXXXX")
+    cat "$work/$archive" > "$pending"
+    # Concurrent downloads can share a winner. Never overwrite a cache entry.
+    ln "$pending" "$cache" || [[ -f $cache && ! -L $cache ]]
+  fi
+fi
+(cd "$work" && tar -xzf "$archive")
 PATH="$work:$PATH" "$@"

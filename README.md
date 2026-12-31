@@ -9,9 +9,10 @@ launch the managed Dotfiles resident extension; the native service entrypoint
 also refuses without reading stdin or opening a listener. There is no
 environment override. Existing installed legacy binaries and paired WASM
 modules are not automatically modified by this source change. Before any
-deployment, explicitly quiesce the old service and disable/remove the old
-Dotfiles extension, then retire the old credential under a separate reviewed
-migration. Never run a legacy paired guest against an unverified listener.
+deployment, first quit the old guest host and verify the Dotfiles extension
+is disabled or privately quarantined. Only then stop the old service; never
+leave a bearer-capable guest running against a vacated listener. Retire the
+old credential under a separate reviewed migration. Never run a legacy paired guest against an unverified listener.
 
 Use `workspace dashboard --text`, `workspace files --text`, the existing
 `workspace search`, `workspace reveal --text`, `workspace health --text`,
@@ -38,6 +39,8 @@ Data-only import accepts exactly the reviewed static no-HTTP manifest and reject
 
 A terminal and local desktop service for project updates, scoped search, file operations and power controls. The `workspace` CLI runs on its own. [Switchblade](https://github.com/jonkpub/workstation-switchblade) adds the Apps, Review and System panels. [Blood toolchain](https://github.com/jonkpub/blood-toolchain) adds compiler reports and optional command-line utilities.
 
+Have a trusted [native package](docs/dev-stack.md#use-a-native-package)? Run `bin/workspace setup --prebuilt` in the extracted directory to preview installation without a compiler.
+
 ## Install the CLI
 
 Use an ordinary user account on Apple Silicon macOS or glibc Linux (x86-64 or ARM64). Install Git, Bash, Zsh, Python 3.11+, Perl, curl, tar, Clang 16+ with a C toolchain, and the `sqlite3` CLI with FTS5. Use Xcode Command Line Tools on macOS. For Linux desktop integration install `pkg-config`, GLib/GIO development files and D-Bus. See [build options](docs/dev-stack.md#build) for additional dependencies.
@@ -53,9 +56,18 @@ workspace configs
 dev-stack doctor --json
 ```
 
-Preview is the default. `--host` uses Blood 0.0.28 on PATH or fetches a SHA-256-checked compiler for this build. `bash bootstrap.sh --apply` is a shortcut. To build without linking, run `bin/build-core` with the pinned compiler, or `bin/build-core --fetch`.
+Preview is the default. `--host` uses Blood 0.0.28 on PATH or extracts a checksum-verified release for the build. `bash bootstrap.sh --apply` is a shortcut. To build without linking, run `bin/build-core` with the pinned compiler, or `bin/build-core --fetch`.
 
-Setup links six commands in `~/.local/bin` to this checkout. Keep it in place. It leaves shell profiles, Git settings, user services, app installations, indexing and schedules alone. A conflicting link or file stops setup before building. Repeating setup rebuilds the CLI. `workspace setup --unlink` previews removal of its command links; `--apply` removes only links to this checkout.
+Setup links six commands in `~/.local/bin` to this checkout. Keep it in place. It leaves shell profiles, Git settings, user services, app installations, indexing and schedules alone. A conflicting link or file stops setup before building. Repeating setup checks for changed inputs. `workspace setup --unlink` previews removal of its command links; `--apply` removes only links to this checkout.
+
+## After an edit
+
+- Shell scripts and configuration run directly. Test the changed command in an isolated home.
+- For a Blood change, run `bin/build-core` with the pinned compiler. It uses Blood's incremental checks, tests and build.
+- For C or Objective-C, run `bin/build-desktop-adapters --plan`, then `bin/build-desktop-adapters`. To limit both commands to one helper, append its name, for example `workspace-notes`. Use `bin/build-workspace-window` separately for the macOS window.
+- Extension changes go in [workstation-switchblade](https://github.com/jonkpub/workstation-switchblade). Import the unpaired export with `workspace switchblade --import /absolute/path/to/export`.
+
+See [build reuse and native packages](docs/dev-stack.md#build-reuse) for invalidation, recovery and installing on another machine.
 
 ## Choose integrations
 
