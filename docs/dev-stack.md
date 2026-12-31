@@ -79,10 +79,74 @@ binary in scheduled mode. The daily timer stays independent of the launcher.
 it and `--remove` unregisters the matching unit. Run `workspace updates` to
 read the local database even with Switchblade and the service stopped.
 
+## Build reuse
+
+Run builds on the host you are editing for. The `bin/build-desktop-adapters`
+plan reports stale outputs without writing them. A normal build stages changes
+in `.build/`, uses Clang or GCC dependency files to track local headers and
+checks the source, compiler, target, options and binary digest before reuse.
+A failed compile leaves the previous helpers in place. `--force` rebuilds
+the requested helpers; use it after changing external headers or libraries
+without a version change. `bin/build-workspace-window --plan` covers the
+optional macOS bundle and property list.
+
+`bin/with-blood bin/build-core` uses the matching compiler on PATH first.
+Otherwise it shares the release archive under
+`${XDG_CACHE_HOME:-$HOME/.cache}/jonkpub/blood` with the other build tools.
+It checks the private copy against this checkout's `core/SHA256SUMS` before
+extracting it for one build. `bin/build-core --fetch` bypasses this cache.
+If verification fails, inspect the named archive before removing that file.
+Keep the compiler's own store and object cache between edits.
+
+### Use a native package
+
+Download a matching artifact from a **successful, trusted** [Workstation
+run](https://github.com/jonkpub/workstation/actions/workflows/check.yml).
+Check the repository, workflow and source revision first. Artifacts expire
+after 14 days. Integration runs build `macos-arm64`, `linux-x86_64` and
+`linux-arm64`. A pull request confined to one platform exercises that
+platform; documentation-only changes skip native builds.
+
+Unzip one artifact into an empty, user-owned directory on local storage.
+The tarball contains the source, runtime programs and license notices.
+The adjacent checksum detects transfer errors. Obtain the digest through a
+trusted channel if you received the archive from another person. These are
+unsigned CI builds. Keep normal operating system security checks enabled.
+
+```sh
+(
+  set -eu
+  set -- workstation-*.tar.gz
+  test "$#" -eq 1
+  if command -v sha256sum >/dev/null; then
+    sha256sum -c "$1.sha256"
+  else
+    shasum -a 256 -c "$1.sha256"
+  fi
+  tar -xzf "$1"
+  cd "${1%.tar.gz}"
+  bin/workspace setup --prebuilt
+)
+```
+
+Review `.build/release.json` in the extracted directory, then run
+`bin/workspace setup --prebuilt --apply` **from that directory**. It checks
+architecture, minimum macOS or glibc version and program hashes, then tests
+the planner before linking. Keep the directory in place. Runtime tools and
+libraries still apply, including SQLite and GLib/GIO on Linux. There is no
+compiler requirement for this path.
+
+For an upgrade, save the old directory and review any registered service or
+timer first. Preview `bin/workspace setup --unlink` from the old directory,
+then add `--apply` to remove its links. Use the new directory's installer.
+To reverse, unlink from the new directory and repeat the old installation.
+Keep service, launcher and private state recovery separate from command links.
+
 ## Managed launcher
 
-Build the extension in a separate trusted checkout. Each build resolves
-the newest stable SDK. See the [ARM64 build and recovery guide](https://github.com/jonkpub/workstation-switchblade/blob/main/docs/arm64.md)
+Build the extension in a separate trusted checkout or use its verified
+unpaired export in place of the build directory. Each build resolves the
+newest stable SDK. See the [ARM64 build and recovery guide](https://github.com/jonkpub/workstation-switchblade/blob/main/docs/arm64.md)
 for Linux on Apple Silicon. Install a matching host first. From this checkout:
 
 ```sh
@@ -478,12 +542,13 @@ be restarted if its plugin generation changed.
 ## Desktop tools
 
 `bin/workspace setup` previews the workspace. Add `--apply` to build and
-install. The script uses Thorn when available. With `--host` or without
-Thorn it uses the host compiler. If needed it fetches a
-temporary Blood 0.0.28 release verified against `core/SHA256SUMS`.
-Even with `--no-sync`, a build may fetch dependencies. The underlying
-
-Sync, daily scheduling and Switchblade pairing each require an explicit flag.
+install. Setup can use Thorn on Apple Silicon and Linux x86-64. With
+`--host`, on Linux ARM64 or without Thorn it uses the host compiler.
+The fallback checks the Blood 0.0.28 archive against `core/SHA256SUMS`.
+See [build reuse](#build-reuse) for offline prebuilt installation.
+Builds may download dependencies. Project sync (`--sync`), daily scheduling
+(`--daily`) and Switchblade pairing (`--switchblade`) each require an explicit
+flag. The CLI installer leaves shell profiles and Git settings alone.
 
 **Dotfiles Config** and `workspace configs` use the active Blood profile.
 Opening a file validates the selected name against the planner first. Use

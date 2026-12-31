@@ -96,7 +96,7 @@ if [[ $OSTYPE == linux* && $(uname -m) == (aarch64|arm64) ]] && ! (( $+commands[
 fi
 usage() {
   cat <<'USAGE'
-workspace setup [--apply] [--unlink] [--daily] [--host] [--sync] [--switchblade]
+workspace setup [--apply] [--unlink] [--daily] [--host|--prebuilt] [--sync] [--switchblade]
 workspace integrations | updates [--detail] | dashboard [--tab config] | sync
 workspace health [--text | --dependencies | --cloud-index | --rollback | --sample COUNT | --interval SECONDS]
 workspace awake [--display] -- COMMAND [ARG...]
@@ -230,7 +230,7 @@ case "$command_name" in
   *) usage >&2; exit 2 ;;
 esac
 
-apply=no unlink=no daily=no host=no skip_sync=yes first_run=no switchblade=no
+apply=no unlink=no daily=no host=no host_requested=no prebuilt=no skip_sync=yes first_run=no switchblade=no
 if [[ $arm_cli == yes ]]; then host=yes; switchblade=no; fi
 for arg in "$@"; do
   case "$arg" in
@@ -240,7 +240,8 @@ for arg in "$@"; do
     --switchblade) switchblade=yes ;;
     --no-switchblade) switchblade=no ;;
     --first-run) first_run=yes ;;
-    --host) host=yes ;;
+    --host) host=yes; host_requested=yes ;;
+    --prebuilt) prebuilt=yes ;;
     --sync) skip_sync=no ;;
     --no-sync) skip_sync=yes ;;
     *) usage >&2; exit 2 ;;
@@ -252,12 +253,17 @@ entries=(bin/workspace bin/dev-stack bin/refresh-system-map bin/agent-context bi
 command -v python3 >/dev/null || { print -u2 'Missing python3'; exit 1; }
 links() { python3 -I -B "$root/lib/command_links.py" "$1" "${entries[@]}"; }
 if [[ $unlink == yes ]]; then
-  [[ $daily == no && $switchblade == no && $skip_sync == yes ]] || { usage >&2; exit 2; }
+  [[ $daily == no && $switchblade == no && $skip_sync == yes && $prebuilt == no ]] || { usage >&2; exit 2; }
   links unlink-preview
   if [[ $apply == yes ]]; then links unlink; else print 'Preview only. Add --apply to remove these command links.'; fi
   exit 0
 fi
-if [[ "$host" == yes || -z "${commands[thorn]:-}" ]]; then builder=host; else builder=Thorn; fi
+# The optional Thorn Linux sysroot is amd64. Reuse the native host compiler
+# on ARM64 even when Thorn happens to be on PATH.
+builder=host
+if [[ $prebuilt == no && $host != yes && -n ${commands[thorn]:-} && "$(uname -sm)" == (Darwin\ arm64|Linux\ x86_64) ]]; then
+  builder=Thorn
+fi
 if [[ "$builder" == Thorn && "$(uname -s)" == Darwin &&
       ! -e /Library/Apple/System/Library/Receipts/com.apple.pkg.CLTools_Executables.bom &&
       ! -e /var/db/receipts/com.apple.pkg.CLTools_Executables.bom ]]; then
@@ -265,7 +271,13 @@ if [[ "$builder" == Thorn && "$(uname -s)" == Darwin &&
   print -u2 'Reinstall the Command Line Tools to restore Thorn builds: xcode-select --install'
   builder=host
 fi
-print "Build the Blood service and planner ($builder) with Git and SQLite."
+if [[ $prebuilt == yes ]]; then
+  [[ $host_requested == no ]] || { usage >&2; exit 2; }
+  python3 -I lib/native_package.py --verify
+  print 'Use the verified native package without compiling.'
+else
+  print "Build the Blood service and planner ($builder) with Git and SQLite."
+fi
 print "Link these commands without changing shell or Git settings."
 if [[ "$skip_sync" == no ]]; then print "Enroll this checkout and sync public upstream metadata."; fi
 if [[ "$daily" == yes ]]; then print "Enable the daily user job."; fi
@@ -290,10 +302,14 @@ done
 required=(git sqlite3 perl curl)
 for tool in "${required[@]}"; do command -v "$tool" >/dev/null || { print -u2 "Missing $tool"; exit 1; }; done
 if [[ "$switchblade" == yes ]]; then bin/workspace-switchblade --preview; fi
-if [[ "$builder" == Thorn ]]; then
-  bin/build-stack core
+if [[ $prebuilt == no ]]; then
+  if [[ "$builder" == Thorn ]]; then
+    bin/build-stack core
+  else
+    bin/with-blood bin/build-core
+  fi
 else
-  bin/with-blood bin/build-core
+  .build/workstation traversal-policy >/dev/null
 fi
 links link
 if [[ "$skip_sync" == no ]]; then

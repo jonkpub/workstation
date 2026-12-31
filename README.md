@@ -2,6 +2,8 @@
 
 A terminal and local desktop service for project updates, scoped search, file operations and power controls. The `workspace` CLI runs on its own. [Switchblade](https://github.com/jonkpub/workstation-switchblade) adds the Apps, Review and System panels. [Blood toolchain](https://github.com/jonkpub/blood-toolchain) adds compiler reports and optional command-line utilities.
 
+Have a trusted [native package](docs/dev-stack.md#use-a-native-package)? Run `bin/workspace setup --prebuilt` in the extracted directory to preview installation without a compiler.
+
 ## Install the CLI
 
 Use an ordinary user account on Apple Silicon macOS or glibc Linux (x86-64 or ARM64). Install Git, Bash, Zsh, Python 3.11+, Perl, curl, tar, Clang 16+ with a C toolchain, and the `sqlite3` CLI with FTS5. Use Xcode Command Line Tools on macOS. For Linux desktop integration install `pkg-config`, GLib/GIO development files and D-Bus. See [build options](docs/dev-stack.md#build) for additional dependencies.
@@ -17,9 +19,18 @@ workspace configs
 dev-stack doctor --json
 ```
 
-Preview is the default. `--host` uses Blood 0.0.28 on PATH or fetches a SHA-256-checked compiler for this build. `bash bootstrap.sh --apply` is a shortcut. To build without linking, run `bin/build-core` with the pinned compiler, or `bin/build-core --fetch`.
+Preview is the default. `--host` uses Blood 0.0.28 on PATH or extracts a checksum-verified release for the build. `bash bootstrap.sh --apply` is a shortcut. To build without linking, run `bin/build-core` with the pinned compiler, or `bin/build-core --fetch`.
 
-Setup links six commands in `~/.local/bin` to this checkout. Keep it in place. It leaves shell profiles, Git settings, user services, app installations, indexing and schedules alone. A conflicting link or file stops setup before building. Repeating setup rebuilds the CLI. `workspace setup --unlink` previews removal of its command links; `--apply` removes only links to this checkout.
+Setup links six commands in `~/.local/bin` to this checkout. Keep it in place. It leaves shell profiles, Git settings, user services, app installations, indexing and schedules alone. A conflicting link or file stops setup before building. Repeating setup checks for changed inputs. `workspace setup --unlink` previews removal of its command links; `--apply` removes only links to this checkout.
+
+## After an edit
+
+- Shell scripts and configuration run directly. Test the changed command in an isolated home.
+- For a Blood change, run `bin/build-core` with the pinned compiler. It uses Blood's incremental checks, tests and build.
+- For C or Objective-C, run `bin/build-desktop-adapters --plan`, then `bin/build-desktop-adapters`. To limit both commands to one helper, append its name, for example `workspace-notes`. Use `bin/build-workspace-window` separately for the macOS window.
+- Extension changes go in [workstation-switchblade](https://github.com/jonkpub/workstation-switchblade). Import the unpaired export with `workspace switchblade --import /absolute/path/to/export`.
+
+See [build reuse and native packages](docs/dev-stack.md#build-reuse) for invalidation, recovery and installing on another machine.
 
 ## Choose integrations
 
