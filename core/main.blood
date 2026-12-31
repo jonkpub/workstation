@@ -118,7 +118,7 @@ extern service TraversalPolicy {
 fn traversal_ready(enabled: i32, observed: i32) -> bool { enabled == 1 && observed == 1 }
 
 fn sqlite_route(route: str) -> bool {
-    for candidate in ["sqlite-policy","sqlite-exec","monitor","control","search-index","serve","job"] {
+    for candidate in ["sqlite-policy","sqlite-exec","monitor","control","search-index","local-query","job"] {
         if route == candidate { return true }
     }
     false
@@ -264,9 +264,17 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Clock, st
         }
         return
     }
-    if args.len() == 3 && args[0] == "serve" {
-        if args[2]!="--key-stdin" { fail problem("Service requires a private key on stdin") }
-        serve(args[1])?; return
+    if args.len()>0 && args[0]=="serve" {
+        std.sys.Stdio.eprintln("Resident transport held: mutual authentication unavailable")
+        fail problem("Resident transport held: mutual authentication unavailable")
+    }
+    if args.len()==1 && args[0]=="local-query-policy" {
+        std.sys.Stdio.write_out("local-query-v2\n")?
+        return
+    }
+    if args.len()==3 && args[0]=="local-query" {
+        std.sys.Stdio.write_out("${local_query(args[1],args[2])?}\n")?
+        return
     }
     if args.len() == 2 && args[0] == "scheduled" {
         std.sys.Stdio.write_out(monitor_command(args[1],"scheduled",[],false,true,false)?)?
@@ -333,5 +341,7 @@ test "non-SQL sandbox entrypoints do not require executable inspection" {
     assert sqlite_route("monitor")
     assert sqlite_route("control")
     assert sqlite_route("search-index")
-    assert sqlite_route("serve")
+    assert sqlite_route("local-query")
+    assert !sqlite_route("serve")
+    assert sqlite_route("job")
 }

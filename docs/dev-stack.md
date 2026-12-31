@@ -1,5 +1,41 @@
 # Workstation development stack
 
+## Resident integration security hold
+
+The local loopback bearer transport is disabled on all platforms. A local
+listener could impersonate the service, collect the reusable bearer and
+return an unauthenticated success. Do not run, install, pair or
+launch the managed Dotfiles resident extension; the native service entrypoint
+also refuses without reading stdin or opening a listener. There is no
+environment override. Existing installed legacy binaries and paired WASM
+modules are not automatically modified by this source change. Before any
+deployment, explicitly quiesce the old service and disable/remove the old
+Dotfiles extension, then retire the old credential under a separate reviewed
+migration. Never run a legacy paired guest against an unverified listener.
+
+Use `workspace dashboard --text`, `workspace files --text`, the existing
+`workspace search`, `workspace reveal --text`, `workspace health --text`,
+`workspace-query summary` (direct local native queries), and the native macOS
+`workspace window` where available. Setup defaults to no resident extension.
+Explicit `workspace service --remove` remains available for an exact legacy
+unit; it does not remove a plugin or credential. `--check` and `--preview`
+report that the resident feature is held without performing work;
+`workspace switchblade --refresh` explicitly reports one-shot local status,
+not a resident refresh. Direct legacy pack validation is also held. Legacy credential read/create, including sourceable shell access, is held.
+Explicit `--metadata` and `--directory` diagnostics only check private
+path/descriptor/ACL/type/mode/size; they never read, create, or print key
+bytes, and do not validate content. The native guest retains
+offline UI logic, but managed guest publication/launch is held. The older
+Switchblade pairing, resident service, widgets, file handoff and launch
+instructions below are **historical**, not enabled or approved workflows.
+Re-enable only with independently audited mutual peer authentication,
+one-time authenticated requests and authenticated responses, actual host/guest
+integration tests and a reviewed credential migration. HMAC alone is not
+transport confidentiality.
+
+Data-only import accepts exactly the reviewed static no-HTTP manifest and rejects legacy endpoint/key markers. Existing legacy templates are held, not replaced automatically.
+
+
 Blood implements the headless API, planner, reference index, patch parser, literal matcher and review queue.
 Blood calls Git and sqlite3 directly and audits profile links. Manual TOML
 watches use `btoml` from the Blood tools and Perl's Unicode tables for

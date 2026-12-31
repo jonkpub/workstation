@@ -11,14 +11,9 @@ cleanup() {
 trap cleanup EXIT
 export HOME=${scratch:A}
 export PATH="$HOME:$PATH"
-source tests/fixtures/prepare-launcher.zsh
-launcher_fixture "$PWD"
-"$HOME/dotfiles/bin/workspace" dashboard
-[[ $(<"$HOME/invoked") == ext:dotfiles/status && ! -e $HOME/leaked ]]
-for view in apps review todos toolchain; do
-  "$HOME/dotfiles/bin/workspace" dashboard --tab "$view"
-  [[ $(<"$HOME/invoked") == ext:dotfiles/$view && ! -e $HOME/leaked ]]
-done
+bin/workspace dashboard >/dev/null
+for view in files power health; do bin/workspace dashboard --tab "$view" >/dev/null; done
+if bin/workspace switchblade --open status; then exit 1; fi
 if bin/workspace switchblade --unknown; then exit 1; fi
 bin/dev-stack doctor --json | grep -F '"conflicts":[]' >/dev/null
 bin/dev-stack provision --json | grep -F '"applied":false' >/dev/null
@@ -31,15 +26,8 @@ for app in transfuse bleed; do
     awk -F '\t' -v app="$app" '$1 == app && $3 == "workspace apps --only " app && NF == 6 && !$6 { found=1 } END {exit !found}'
 done
 [[ ! -e $HOME/.local/share/workstation/activity ]]
-if [[ -f .build/switchblade/switchblade-template.wasm ]]; then
-  mkdir "$HOME/one" "$HOME/two"
-  bin/workspace-pair "$HOME/one"
-  bin/workspace-pair "$HOME/two"
-  cmp "$HOME/one/plugin.wasm" "$HOME/two/plugin.wasm"
-  ! cmp -s "$HOME/one/plugin.wasm" .build/switchblade/switchblade-template.wasm
-  ln -s "$HOME/one" "$HOME/redirect"
-  if bin/workspace-pair "$HOME/two" "$HOME/redirect"; then exit 1; fi
-fi
+if bin/workspace-pair; then exit 1; fi
+[[ ! -e "$HOME/.local/share/workstation/service/key" ]]
 if (( EUID != 0 )); then
   mkdir -p "$HOME/.local/share"
   chmod 555 "$HOME/.local/share"
@@ -47,4 +35,4 @@ if (( EUID != 0 )); then
   chmod 755 "$HOME/.local/share"
   grep -q 'Cannot write .*local/share' "$HOME/check"
 fi
-print 'Desktop CLI and pairing passed'
+print 'Desktop local CLI and resident hold passed'

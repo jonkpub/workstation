@@ -1,8 +1,6 @@
 """Shared, read-only checks for Switchblade installation and managed startup."""
-import hashlib
 import os
 from pathlib import Path
-import re
 import stat
 import subprocess
 import sys
@@ -58,21 +56,6 @@ def plugin(p):
     return ident, files
 
 
-def fingerprint(snapshot, secret):
-    wasm, manifest = (data for _, data in snapshot[1])
-    marker = b"DOTFILES_LOCAL_KEY_V1".ljust(64, b"~")
-    require(wasm.startswith(b"\0asm") and wasm.count(secret) == 1, "plugin pairing")
-    return ("%s %s\n" % tuple(hashlib.sha256(x).hexdigest()
-            for x in (wasm.replace(secret, marker), manifest))).encode()
-
-
-def version_for(digest):
-    raw = read(ROOT / ".build/switchblade/switchblade-sdk")[1]
-    m = re.fullmatch(rb"v([0-9]+\.[0-9]+\.[0-9]+) [0-9a-f]{40} ([0-9a-f]{64})\n", raw)
-    require(m and m[2] == digest.split()[0], "SDK receipt; rebuild with workspace switchblade --import")
-    return m[1].decode("ascii")
-
-
 # Native host processes do not need the invoking agent's credentials, proxy
 # configuration or loader/language injection variables. This is an environment
 # boundary, not a filesystem sandbox for a same-UID native process.
@@ -102,7 +85,10 @@ def native_env(home, *, gui=False):
 
 
 def native_probe(host, *args, timeout=5, **kwargs):
-    # Metadata/validation must not read the real launcher configuration or
+    # Only metadata probes remain available; neither a caller-provided
+    # pack path nor an embedded legacy bearer goes to another executable.
+    require(args in (("--version",), ("--help",)), "resident transport held; native pack validation disabled")
+    # Metadata probes must not read the real launcher configuration or
     # inherit an agent environment. Keep output behavior explicit at callers.
     with tempfile.TemporaryDirectory(prefix="switchblade-probe-") as home:
         return subprocess.run([host, *args], env=native_env(Path(home).resolve()),
@@ -110,7 +96,7 @@ def native_probe(host, *args, timeout=5, **kwargs):
 
 
 def validate_host(host, pack):
-    native_probe(host, "ext", "validate", pack, timeout=30)
+    raise RuntimeError("Resident transport held: native pack validation disabled.")
 
 
 def check_host(host, version):
@@ -125,25 +111,5 @@ def check_host(host, version):
             f"launcher version; install Switchblade {version} to match the template")
 
 
-def installed(config):
-    state = Path.home() / ".local/share/workstation/service"
-    require(not identity(state)[2] & 0o077, "private service directory")
-    kid, secret = read(state / "key")
-    require(not kid[2] & 0o077 and re.fullmatch(b"[a-f0-9]{64}", secret), "service key")
-    rid, digest = read(state / "plugin.sha256")
-    require(not rid[2] & 0o077, "private plugin receipt")
-    entry = plugin(config / "extensions/dotfiles")
-    require(not entry[0][2] & 0o077 and all(not f[0][2] & 0o077 for f in entry[1]),
-            "private installation")
-    require(fingerprint(entry, secret) == digest and
-            entry[1][1][1] == read(ROOT / ".build/switchblade/switchblade.toml")[1],
-            "plugin receipt or manifest; check workspace switchblade --preview")
-    # Receipt, install directory and key identities distinguish re-pairing
-    # even when the normalized template did not change. Never return the key.
-    return version_for(digest), (kid, rid, entry[0], [f[0] for f in entry[1]], digest.decode("ascii"))
-
-
 if __name__ == "__main__":
-    if len(sys.argv) != 4 or sys.argv[1] != "--validate":
-        sys.exit("Usage: workspace_pair.py --validate HOST PACK")
-    validate_host(sys.argv[2], sys.argv[3])
+    sys.exit("Resident transport held: native pack validation disabled.")

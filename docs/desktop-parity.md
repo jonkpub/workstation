@@ -131,11 +131,12 @@ See [fresh builds and archive recovery](https://github.com/jonkpub/workstation-s
 - Run `bin/build-core`, then import a fresh, unpaired extension in a disposable checkout.
   Run `zsh` on the individual suites in `tests/`. `WORKSPACE_APPKIT_TEST=1
   zsh tests/window-test.zsh` exercises offscreen UI on macOS. Use
-  `python3 -I tests/reveal-service.py --isolated` on a Mac with the
-  production port occupied. In a graphical test login run `python3 -I
+  `python3 -I tests/reveal-service.py` to check the unconditional
+  native resident refusal without any socket. In a graphical test login run `python3 -I
   tests/launcher-routing.py ABSOLUTE_HOST_EXECUTABLE` with a short,
   private `TMPDIR`. The two explicit roots in this test contain synthetic
-  data. The managed startup phase requires zero native file entries.
+  data. The fixture only loads the exact unpaired no-HTTP guest; managed
+  startup must refuse and no service credential is created.
 - `python3 -I tests/transfer-volumes.py --disposable-apfs` mounts a temporary
   disk image on macOS. Use `--guest-tmpfs` only in a disposable Linux guest
   with noninteractive mount permission. Both tests operate in private homes.

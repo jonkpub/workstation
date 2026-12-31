@@ -54,39 +54,19 @@ deny panel "${many[@]}"
 deny panel "$file"
 "$root/bin/workspace" feature files on >/dev/null
 
-# Neither file paths nor secrets can reach the launcher's control search.
-source "$root/tests/fixtures/prepare-launcher.zsh"
-launcher_fixture "$root"
-fixture=$HOME/dotfiles
+# A fake successful listener cannot receive the operation or cause a launch.
 cat > "$HOME/curl" <<'SH'
 #!/bin/sh
-set -eu
-case "$*" in
-  '-q --noproxy * --max-time 2 --silent --fail --config - -X POST'|\
-  '-q --noproxy * --max-time 2 --silent --fail --config - -X GET') ;;
-  *) touch "$HOME/leaked"; exit 1 ;;
-esac
-read -r url
-read -r key
-test "$key" = "header = \"X-Workspace-Key: $(cat "$HOME/.local/share/workstation/service/key")\""
-case "$url" in
-  */reveal/*) echo queued ;;
-  */receipt/*) test -f "$HOME/invoked"; echo "${ANSWER:-received}" ;;
-  */withdraw/*) touch "$HOME/withdrawn"; echo cleared ;;
-  *) exit 1 ;;
-esac
+touch "$HOME/network-called"
+echo queued
 SH
-chmod 700 "$HOME"/{switchblade,curl}
-key=$HOME/.local/share/workstation/service/key
-chmod 644 "$key"
-deny "$fixture/bin/workspace" reveal "$file"
-deny "$root/bin/workspace-query" status
-[[ ! -e $HOME/invoked && ! -e $HOME/withdrawn && ! -e $HOME/leaked ]]
-chmod 600 "$key"
-"$fixture/bin/workspace" reveal --items "$file"
-[[ $(<"$HOME/invoked") == ext:dotfiles/reveal && -f $HOME/withdrawn && ! -e $HOME/leaked ]]
-unlink "$HOME/withdrawn"
-export ANSWER=rejected
-deny "$fixture/bin/workspace" reveal "$file"
-[[ -f $HOME/withdrawn && ! -e $HOME/leaked ]]
-print 'External Reveal validation, batching, launcher privacy and cleanup passed'
+cat > "$HOME/switchblade" <<'SH'
+#!/bin/sh
+touch "$HOME/launcher-called"
+echo received
+SH
+chmod 700 "$HOME"/{curl,switchblade}
+deny "$root/bin/workspace" reveal "$file"
+deny "$root/bin/workspace" reveal --listen
+[[ ! -e "$HOME/network-called" && ! -e "$HOME/launcher-called" ]]
+print 'External text Reveal and resident transport hold passed'

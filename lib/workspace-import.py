@@ -9,13 +9,14 @@ import secrets
 import stat
 import sys
 import tempfile
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workspace_pair import ROOT, identity, read, require
 
 FILES = ("switchblade-sdk", "switchblade.toml", "switchblade-template.wasm")
 # Review the service endpoint, capabilities and command names before changing this.
-MANIFEST = "39b211f15852acaa98dd318e38c3a75daf67969f85e1808b5628ad7988fe954f"
+MANIFEST = "e72436d79ab24ccd1946e5af6b845f5116a9abd141c377fe539a815429bc9cbb"
 
 
 def snapshot(folder, *, installed=False):
@@ -28,8 +29,10 @@ def snapshot(folder, *, installed=False):
     match = re.fullmatch(rb"(v[0-9]+\.[0-9]+\.[0-9]+) [0-9a-f]{40} ([0-9a-f]{64})\n", receipt)
     require(match and hashlib.sha256(wasm).hexdigest().encode() == match[2], "SDK receipt")
     require(hashlib.sha256(manifest).hexdigest() == MANIFEST, "unreviewed extension manifest")
-    require(wasm.startswith(b"\0asm\1\0\0\0") and wasm.count(b"DOTFILES_LOCAL_KEY_V1".ljust(64, b"~")) == 1,
-            "expected an unpaired WebAssembly template")
+    require(not tomllib.loads(manifest.decode())["capabilities"].get("http"),
+            "resident HTTP capability held")
+    require(wasm.startswith(b"\0asm\1\0\0\0") and b"DOTFILES_LOCAL_KEY_V1" not in wasm
+            and b"127.0.0.1:47651" not in wasm, "expected a static no-HTTP WebAssembly template")
     require(identity(folder) == info, folder)
     return result
 
@@ -71,7 +74,7 @@ def install(source, replace):
                 raise
     finally:
         os.close(lock)
-    print("Imported unpaired extension. Review with workspace switchblade --preview.")
+    print("Imported static no-HTTP template for offline review; managed installation and launch remain held.")
 
 
 if __name__ == "__main__":
