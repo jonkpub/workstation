@@ -79,17 +79,17 @@ fn reveal_page(root: str, token: str) -> str needs { std.sys.Env, std.sys.Fs, st
     out
 }
 
-// The launcher only receives a fixed command name. Pass its selection through
-// one authenticated, short-lived slot. A second caller cannot replace a request.
+// Retained handoff reference while resident transport is held. The local
+// framing/expiry tests do not authenticate a peer or enable the listener.
 struct RevealSlot { id: str = "", token: str = "", state: str = "", at: u64 = 0, wall: u64 = 0 }
 
-fn reveal_expire(mut slot: RevealSlot, now: u64, wall: u64) {
+priv fn reveal_expire(mut slot: RevealSlot, now: u64, wall: u64) {
     if now < slot.at || now-slot.at >= 10000000000 || wall < slot.wall || wall-slot.wall >= 10000 {
         slot = RevealSlot {}
     }
 }
 
-fn reveal_route(method: str,op: str) -> bool {
+priv fn reveal_route(method: str,op: str) -> bool {
     if method=="GET" && op=="reveal" { return true }
     let parts = op.split("/")
     if parts.len()!=2 || !std.enc.is_lower_hex(parts[1]) { return false }
