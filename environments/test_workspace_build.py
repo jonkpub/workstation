@@ -30,6 +30,70 @@ def normal():
 
 
 class PlannerTests(unittest.TestCase):
+    def test_retry_caps_only_sustained_resource_holds(self):
+        for reason, limit in (("disk", 5), ("memory", 2), ("pressure", 2),
+                              ("scratch", 2), ("overrun", 2)):
+            delays = [build.retry_delay(reason, i) for i in (0, 1, 2, 3, 4, 100000)]
+            self.assertEqual(delays, [0.4, 0.8, 1.6, min(3.2, limit), limit, limit])
+        for reason in ("slots", "build finishing", "initialization busy", "unknown"):
+            self.assertEqual(build.retry_delay(reason, 15), 0.4)
+
+    def test_retry_observes_deadline_and_pending_signal(self):
+        clock = [15.0]
+        cancelled = []
+
+        def advance(duration):
+            self.assertGreater(duration, 0)
+            self.assertLessEqual(duration, 0.2)
+            clock[0] += duration
+
+        with patch.object(build.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(build.time, "sleep", side_effect=advance):
+            build.wait_for_retry(5, 15.31, cancelled)
+            self.assertAlmostEqual(clock[0], 15.31)
+            build.wait_for_retry(5, 14.0, cancelled)
+            self.assertAlmostEqual(clock[0], 15.31)
+            cancelled.append(signal.SIGTERM)
+            build.wait_for_retry(5, 25.0, cancelled)
+            self.assertAlmostEqual(clock[0], 15.31)
+
+    def test_retry_resets_on_reason_change_and_never_starts_after_timeout(self):
+        clock = [0.0]
+        seen = []
+        reasons = iter(["disk", "disk", "memory", "disk", "disk", "disk", "disk", "disk"])
+
+        def held(*args):
+            seen.append(round(clock[0], 2))
+            raise build.CapacityHold(next(reasons), str(len(seen)))
+
+        def advance(duration):
+            clock[0] += duration
+
+        with patch.dict(os.environ, {"WORKSPACE_LEASE": ""}), \
+             patch.object(mac, "protect"), patch.object(mac, "layout"), patch.object(mac, "sample"), \
+             patch.object(build, "launch", side_effect=held), patch.object(build, "say") as output, \
+             patch.object(build.signal, "signal"), patch.object(build.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(build.time, "sleep", side_effect=advance):
+            self.assertEqual(build.run(build.options(["--wait-seconds", "8", "--", "never"])), 75)
+        self.assertEqual(seen, [0.12, 0.64, 1.56, 2.08, 2.6, 3.52, 5.24])
+        self.assertAlmostEqual(clock[0], 8)
+        self.assertEqual([c.args[0] for c in output.call_args_list],
+                         ["queued: disk (1)", "queued: memory (3)", "build held: disk (7)"])
+
+    def test_retry_cancellation_interrupts_an_extended_wait(self):
+        clock = [0.0]
+        cancelled = []
+
+        def signal_after_first_slice(duration):
+            clock[0] += duration
+            cancelled.append(signal.SIGTERM)
+
+        with patch.object(build.time, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(build.time, "sleep", side_effect=signal_after_first_slice):
+            build.wait_for_retry(5, 10, cancelled)
+        self.assertLessEqual(clock[0], 0.2)
+        self.assertEqual(cancelled, [signal.SIGTERM])
+
     def test_bad_or_missing_telemetry_is_never_admitted(self):
         first = normal()
         build.fresh(first, normal())
@@ -142,10 +206,10 @@ class PlannerTests(unittest.TestCase):
             with patch.object(jobs, "measure", return_value=jobs.Usage(GIB//4, GIB//4)):
                 build.gate(REQUEST, [job], 0, None, 0, normal())
             with patch.object(jobs, "measure", return_value=jobs.Usage(GIB//4, 0)):
-                with self.assertRaisesRegex(mac.Unavailable, "disk"):
+                with self.assertRaisesRegex(build.CapacityHold, "101.00 GB free, 100 GB floor, 512 MiB"):
                     build.gate(REQUEST, [job], 0, None, 0, normal())
             with patch.object(lease, "free_bytes", return_value=100 * 10**9):
-                with self.assertRaisesRegex(mac.Unavailable, "disk"):
+                with self.assertRaisesRegex(build.CapacityHold, "100 GB floor"):
                     build.gate(dict(REQUEST, min_free=40*10**9), [], 0, None, 0, normal())
 
     def test_non_mac_no_worker(self):

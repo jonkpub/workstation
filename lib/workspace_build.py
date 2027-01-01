@@ -38,6 +38,14 @@ def say(message):
     print("workspace: " + message, file=sys.stderr, flush=True)
 
 
+class CapacityHold(mac.Unavailable):
+    """Keep the retry reason stable as the measurements change."""
+
+    def __init__(self, reason, detail):
+        self.reason = reason
+        super().__init__(f"{reason} ({detail})")
+
+
 def fresh(first, last):
     now = time.monotonic_ns()
     if not (all(isinstance(s, mac.Sample) and
@@ -102,6 +110,12 @@ def gate(request, live, retained, bound, disk_fd, first):
                      request["max_jobs"], last.cores, jobs.LIMIT, retained, last.physical,
                      max(s.compressor for s in samples), max(s.vm_busy for s in samples), *rows])
     fresh(first, last)
+    if reason == "disk":
+        raise CapacityHold(reason, f"{disk / 10**9:.2f} GB free, {ceiling // 10**9} GB floor, "
+                           f"{request['reserved_bytes'] // MIB} MiB requested scratch")
+    if reason == "memory":
+        raise CapacityHold(reason, f"{min(host.available, last.available) // MIB} MiB available, "
+                           f"{request['memory_reserved_bytes'] // MIB} MiB requested before headroom")
     if reason != "admit":
         raise mac.Unavailable(reason)
 
@@ -250,6 +264,30 @@ def options(argv):
     return args
 
 
+def retry_delay(reason, repeats):
+    # A retry takes fresh Mach and APFS samples and may launch the planner.
+    # Leave short-lived contention responsive. Only repeated resource holds
+    # should reduce the frequency of those checks.
+    if reason == "disk":
+        cap = 5.0
+    elif reason in ("memory", "pressure", "scratch", "overrun"):
+        cap = 2.0
+    else:
+        return 0.4
+    return min(cap, 0.4 * 2 ** min(repeats, 4))
+
+
+def wait_for_retry(delay, deadline, cancelled):
+    until = min(deadline, time.monotonic() + delay)
+    while not cancelled:
+        left = until - time.monotonic()
+        if left <= 0:
+            return
+        # The signal handler records the signal without raising. A long
+        # sleep would otherwise be restarted automatically after SIGTERM.
+        time.sleep(min(left, 0.2))
+
+
 def run(args):
     require(not os.getenv("WORKSPACE_LEASE"), "nested builds must use the current lease")
     mac.protect()
@@ -266,6 +304,8 @@ def run(args):
     start = time.monotonic()
     deadline = start + args.wait_seconds
     queued = set()
+    previous = None
+    repeats = 0
     while not cancelled:
         try:
             first = mac.sample()
@@ -275,13 +315,19 @@ def run(args):
         except (mac.Unavailable, lease.Busy) as exc:
             if cancelled:
                 return 128 + cancelled[0]
+            reason = exc.reason if isinstance(exc, CapacityHold) else str(exc)
             if time.monotonic() >= deadline:
                 say("build held: " + str(exc))
                 return 75
-            if str(exc) not in queued:
+            if reason not in queued:
                 say("queued: " + str(exc))
-                queued.add(str(exc))
-            time.sleep(min(0.4, max(0, deadline - time.monotonic())))
+                queued.add(reason)
+            repeats = repeats + 1 if reason == previous else 0
+            previous = reason
+            wait_for_retry(retry_delay(reason, repeats), deadline, cancelled)
+            if not cancelled and time.monotonic() >= deadline:
+                say("build held: " + str(exc))
+                return 75
     else:
         return 128 + cancelled[0]
     try:

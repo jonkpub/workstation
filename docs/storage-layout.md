@@ -320,7 +320,13 @@ tampering are outside this protocol.
   pressure, swap growth, insufficient capacity, overspent reservations or
   occupied slots. Missing or stale observations cannot authorize execution.
   The launcher retries transient holds for up to 120 seconds by default;
-  use `--wait-seconds 0` for one attempt.
+  use `--wait-seconds 0` for one attempt. The delay starts at 0.4 s and
+  doubles on consecutive disk holds up to 5 s, or up to 2 s on repeated
+  memory, pressure, scratch or overrun holds. It resets when the reason
+  changes. Queues for a busy slot retain the short delay. Waiting holds
+  no ledger lock; the next attempt takes fresh samples before admission.
+  Disk and memory holds include the sampled free or available amount and
+  requested budget. Existing commitments and host headroom also apply.
 * At most two managed jobs run per authority. `--max-jobs 1` requests
   exclusive admission. A running job's stricter limit or disk floor applies
   to new requests. Host memory headroom is 1 GiB. Recognized same-user VM
