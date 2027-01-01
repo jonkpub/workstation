@@ -29,6 +29,49 @@ def normal():
     return mac.Sample(time.monotonic_ns(), 16 * GIB, 6 * GIB, 1, GIB, 100, GIB, 8, GIB, 0)
 
 
+class ManagedEntrypointTests(unittest.TestCase):
+    def test_build_core_requires_policy_before_resolving_launcher(self):
+        # Exercise the actual isolated bootstrap with synthetic policy failures.
+        # Neither an unverified set nor a failed readback may reach realpath.
+        launcher = (ROOT / "bin/build-core").read_text()
+        managed = launcher.split("\nfi\n", 1)[0]
+        self.assertNotIn(":A", managed)
+        self.assertNotIn(":P", managed)
+        code = managed.split("-I -S -B -c '", 1)[1].split("\n' ", 1)[0]
+        for setter, readback in ((-1, 1), (0, -1), (0, 0)):
+            with self.subTest(setter=setter, readback=readback), \
+                    patch("ctypes.CDLL") as library, \
+                    patch("os.path.realpath") as resolve, patch("os.execv") as execute, \
+                    patch.object(sys, "argv", ["-c", "never/open"]):
+                library.return_value.setiopolicy_np.return_value = setter
+                library.return_value.getiopolicy_np.return_value = readback
+                with self.assertRaisesRegex(SystemExit, "no-materialization"):
+                    exec(code, {})
+                resolve.assert_not_called()
+                execute.assert_not_called()
+
+    @unittest.skipUnless(MAC, "Darwin policy")
+    def test_managed_entrypoint_preserves_symlink_target_and_options(self):
+        with tempfile.TemporaryDirectory(prefix="managed space ") as tmp:
+            root = Path(tmp).resolve()
+            target = root / "bin" / "build-core"
+            target.parent.mkdir()
+            target.write_bytes((ROOT / "bin/build-core").read_bytes())
+            target.chmod(0o700)
+            # Simulate only the command boundary. No build or user state.
+            workspace = target.parent / "workspace"
+            workspace.write_text("#!/bin/zsh -f\nprintf '%s\\0' \"$@\"\n")
+            workspace.chmod(0o700)
+            link = root / "indirect launcher"
+            link.symlink_to(target.relative_to(root))
+            args = ["--memory-mib", "256", "--wait-seconds", "0"]
+            result = subprocess.run([link, "--managed", *args], cwd=root,
+                                    env={"HOME": tmp, "PATH": "/usr/bin:/bin"},
+                                    capture_output=True, timeout=15, check=True)
+            self.assertEqual(result.stdout.decode().split("\0"),
+                             ["run", *args, "--", str(target), ""])
+
+
 class PlannerTests(unittest.TestCase):
     def test_retry_caps_only_sustained_resource_holds(self):
         for reason, limit in (("disk", 5), ("memory", 2), ("pressure", 2),

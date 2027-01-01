@@ -1,9 +1,20 @@
-#!/bin/zsh
+#!/bin/zsh -f
 emulate -LR zsh
 setopt errexit nounset pipefail
 if [[ "${1:-}" == --managed ]]; then
   shift
-  exec "${0:A:h}/workspace" run "$@" -- "${0:A}"
+  [[ "$OSTYPE" == darwin* ]] || { print -u2 'Managed execution requires macOS.'; exit 2; }
+  # Pass the lexical launcher name unchanged. Resolving a symlink or even
+  # looking up a parent may download a dataless item before admission.
+  exec /usr/bin/python3 -I -S -B -c '
+import ctypes, os, sys
+lib = ctypes.CDLL(None)
+if lib.setiopolicy_np(3, 0, 1) or lib.getiopolicy_np(3, 0) != 1:
+    sys.exit("Managed build held: no verified no-materialization policy.")
+launcher = os.path.realpath(sys.argv[1])
+workspace = os.path.join(os.path.dirname(launcher), "workspace")
+os.execv(workspace, [workspace, "run", *sys.argv[2:], "--", launcher])
+' "$0" "$@"
 fi
 cd "${0:A:h:h}/core"
 [[ ! -L ../.build ]] || exit 1
