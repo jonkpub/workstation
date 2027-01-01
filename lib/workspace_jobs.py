@@ -61,8 +61,10 @@ GENERATED = re.compile("|".join([
     r"checkout\.(?:index|pack)|sites|sources\.stat)",
     rf"db/k2-objects/(?:c{HEX}\.(?:d|o|o\.d|o\.rcpt)|finished/{HEX}|plan-stamps-{HEX}\.v5)",
     rf"db/k2-objects/entry-unit-{HEX}\.v3",
+    # Release compilation on the older supported checkout pin uses
+    # scan-table v22 and shard history v2. Keep other formats for review.
     r"db/k2-objects/(?:buf-facts-[0-9a-f]{16}\.v1|scan-table\.v24(?:\.release)?|"
-    r"shard-history-[0-9a-f]{16}-[0-9a-f]{16}\.v3)",
+    r"scan-table\.v22\.release|shard-history-[0-9a-f]{16}-[0-9a-f]{16}\.v[23])",
     rf"db/k2-objects/dev-provider/(?:objects/{HEX}\.o(?:\.digest)?|{HEX}(?:\.jobs)?\.lock|"
     rf"{HEX}/(?:receipt|libblood_rt_dev\.dylib))",
     rf"db/k2-objects/dev-arm64/streams/{HEX}\.(?:bin|lock|k2\.(?:hot|index|receipt))",

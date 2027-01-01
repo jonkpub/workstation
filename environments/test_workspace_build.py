@@ -87,6 +87,8 @@ class PlannerTests(unittest.TestCase):
     def test_standalone_cache_names_are_exact(self):
         key = "c" * 64
         for name in ("db/k2-staged-checkout", "db/k2-cache/staged-sites",
+                     "db/k2-objects/scan-table.v22.release",
+                     f"db/k2-objects/shard-history-{key[:16]}-{key[16:32]}.v2",
                      "cache/blood/toolchain/derived/cc-identity.v5.cache",
                      f"cache/blood/toolchain/std-archive/std-archive-{key}.v2.memo",
                      "db/k2-cache/staged-checkout.index", "db/k2-cache/staged-catalog",
@@ -99,6 +101,9 @@ class PlannerTests(unittest.TestCase):
             for near in (name + ".bak", name + "/result.log", "home/" + name):
                 self.assertFalse(jobs.disposable(tuple(near.split("/"))), near)
         for name in ("db/k2-cache/build/cursor/source.blood", "db/k2-cache/evidence.txt",
+                     "db/k2-objects/scan-table.v22", "db/k2-objects/scan-table.v23.release",
+                     f"db/k2-objects/shard-history-{key[:16]}-{key[16:32]}.v4",
+                     f"db/k2-objects/shard-history-{key[:15]}-{key[16:32]}.v2",
                      "cache/blood/toolchain/derived/cc-identity.v7.cache",
                      "db/k2-cache/staged-source", "db/k2-tests/bundle/cohort/save.a",
                      "db/k2-tests/cohort/spare/project.a", "db/k2-objects/entry-unit-note.v3"):
