@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Linux-only scratch admission. Create owned reservations, never run builds."""
+"""Shared scratch authority. The stage CLI still reserves empty Linux stages only."""
 import argparse
 import contextlib
 from dataclasses import dataclass
@@ -14,16 +14,18 @@ import time
 
 # The public launcher holds Darwin before path resolution. Direct invocation
 # on a non-Linux host must also fail before resolving HOME or the checkout.
-if not sys.platform.startswith("linux"):
-    if __name__ == "__main__":
-        print("Scratch admission held: native no-materialization guard not verified.",
-              file=sys.stderr)
-        raise SystemExit(2)
-else:
+DARWIN = sys.platform == "darwin"
+if not sys.platform.startswith("linux") and __name__ == "__main__":
+    print("Scratch admission held: empty stages require Linux.", file=sys.stderr)
+    raise SystemExit(2)
+if sys.platform.startswith("linux") or DARWIN:
     sys.path.insert(0, os.path.dirname(__file__))
-    import workspace_storage as storage
     import private_files as private
     import workspace_resources as resources
+    if DARWIN:
+        import workspace_darwin as storage
+    else:
+        import workspace_storage as storage
 
 MIB = 1024**2
 MIN_RESERVATION = MIB
@@ -43,6 +45,10 @@ class AdmissionError(ValueError):
     def __init__(self, reason, report):
         super().__init__(reason)
         self.report = {**report, "admitted": False, "reason": reason}
+
+
+class Busy(ValueError):
+    """Another cooperating launcher owns the short admission transaction."""
 
 
 def admit(condition, reason, report):
@@ -176,7 +182,8 @@ def stage_layout(source, home, xdg_cache=None):
 
 
 def fixed_scope(layout):
-    require(layout.cache == layout.home / ".cache/workstation"
+    cache = storage.CACHE if DARWIN else ".cache/workstation"
+    require(layout.cache == layout.home / cache
             and layout.scratch == layout.cache / "scratch",
             "alternate scratch root held")
     return layout.home / ".local/state" / AUTHORITY
@@ -184,7 +191,8 @@ def fixed_scope(layout):
 
 def identity(fd):
     st = os.fstat(fd)
-    return {"device": st.st_dev, "inode": st.st_ino, "mount": storage.mount_id(fd)}
+    # APFS bindings use the persistent volume UUID, not transient st_dev.
+    return {"device": 0 if DARWIN else st.st_dev, "inode": st.st_ino, "mount": storage.mount_id(fd)}
 
 
 def valid_identity(value):
@@ -197,7 +205,7 @@ def binding_receipt(authority):
     value = read_receipt(authority, BINDING)
     exact_fields(value, ("schema", "kind", "owner_uid", "cache_id", "boot_id",
                          "authority", "lock", "cache", "scratch", "ledger"))
-    require(type(value["schema"]) is int and value["schema"] == 2
+    require(type(value["schema"]) is int and value["schema"] == (3 if DARWIN else 2)
             and isinstance(value["boot_id"], str) and resources.BOOT.fullmatch(value["boot_id"]) is not None
             and value["kind"] == "workstation-scratch-binding"
             and type(value["owner_uid"]) is int and value["owner_uid"] == private.UID
@@ -217,11 +225,21 @@ class Bound:
     ledger: int
 
 
+def check_boot(binding):
+    # Darwin's binding is anchored to APFS UUID/inode across boots. The
+    # worker checks its own boot each time and each live job carries its
+    # own boot ID. Never rekey a Linux binding with ephemeral mount IDs.
+    if DARWIN:
+        storage.current_boot()
+    else:
+        require(resources.current_boot() == binding["boot_id"], "admission boot identity changed")
+
+
 def assert_paths(layout, bound):
     """Check the persistent authority and current paths match held descriptors."""
     authority_path = fixed_scope(layout)
     binding = bound.binding
-    require(resources.current_boot() == binding["boot_id"], "admission boot identity changed")
+    check_boot(binding)
     mounts = storage.mount_table()
     require(storage.admitted_mount(authority_path, layout.home, mounts) == binding["authority"]["mount"]
             and storage.admitted_mount(authority_path / LEDGER, layout.home, mounts) == binding["ledger"]["mount"]
@@ -263,7 +281,7 @@ def admission_lock(layout, *, shared=False):
         private_dir(authority, mount)
         require_names(authority, {BINDING, LOCK, LEDGER}, "partial or unknown admission authority held")
         binding = binding_receipt(authority)
-        require(resources.current_boot() == binding["boot_id"], "admission boot identity changed")
+        check_boot(binding)
         require(identity(authority) == binding["authority"], "admission authority replaced")
         with private.regular(authority, LOCK) as lock:
             require(not os.fstat(lock).st_mode & 0o077 and os.fstat(lock).st_size == 0
@@ -271,7 +289,7 @@ def admission_lock(layout, *, shared=False):
             try:
                 fcntl.flock(lock, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise ValueError("another scratch admission holds the lock") from None
+                raise Busy("another scratch admission holds the lock") from None
             # Check path mount before opening any previously bound cache.
             mounts = storage.mount_table()
             require(storage.admitted_mount(layout.cache, layout.home, mounts) == binding["cache"]["mount"]
@@ -314,7 +332,7 @@ def absent_authority(layout):
 def initialize(layout):
     """Exclusive first-time authority and root binding; partial state is held."""
     require(absent_authority(layout), "existing admission authority held")
-    boot = resources.current_boot()
+    boot = storage.current_boot() if DARWIN else resources.current_boot()
     path = fixed_scope(layout)
     mounts = storage.mount_table()
     authority_mount = storage.admitted_mount(path, layout.home, mounts)
@@ -346,7 +364,7 @@ def initialize(layout):
                             ledger = os.open(LEDGER, private.DIR, dir_fd=authority_fd)
                             try:
                                 private_dir(ledger, authority_mount)
-                                binding = {"schema": 2, "kind": "workstation-scratch-binding",
+                                binding = {"schema": 3 if DARWIN else 2, "kind": "workstation-scratch-binding",
                                        "owner_uid": private.UID, "cache_id": cache_id, "boot_id": boot,
                                        "authority": identity(authority_fd), "lock": identity(lock),
                                        "cache": identity(cache), "scratch": identity(scratch),

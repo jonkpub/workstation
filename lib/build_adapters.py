@@ -41,6 +41,9 @@ def recipes(args):
         *(["-framework", "CoreServices", "-framework", "CoreFoundation"] if MAC else []))
     add("search-tags", "-std=c11", "-Werror", *(["-framework", "CoreFoundation"] if MAC else []))
     if MAC:
+        commands["workspace-resources.dylib"] = [
+            CC, *common, "-Werror", "-dynamiclib", "-Wl,-install_name,@rpath/workspace-resources.dylib",
+            "native/workspace-resources.c"]
         add("workspace-cloud-index")
         add("workspace-transitions")
         add("workspace-drive", "-framework", "DiskArbitration", "-framework", "IOKit",

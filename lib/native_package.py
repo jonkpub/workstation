@@ -26,7 +26,7 @@ PROGRAMS = ["workstation", "workspace-file-io", "workspace-notes", "search-tags"
 EXTRA = []
 if TARGET == "macos-arm64":
     PROGRAMS += ["search-extract", "workspace-cloud-index", "workspace-transitions",
-                 "workspace-drive", "workspace-assertion",
+                 "workspace-drive", "workspace-assertion", "workspace-resources.dylib",
                  "Workspace Files.app/Contents/MacOS/workspace-window"]
     EXTRA.append("Workspace Files.app/Contents/Info.plist")
 else:
@@ -44,8 +44,9 @@ def read(path, executable=False):
 
 def minimum(data, name):
     if TARGET == "macos-arm64":
+        kind = 6 if name == "workspace-resources.dylib" else 2  # MH_DYLIB / MH_EXECUTE
         if (not data.startswith(b"\xcf\xfa\xed\xfe\x0c\0\0\x01")
-                or int.from_bytes(data[12:16], "little") != 2):
+                or int.from_bytes(data[12:16], "little") != kind):
             raise ValueError(f"Expected Apple Silicon Mach-O: {name}")
         offset = 32
         for _ in range(struct.unpack_from("<I", data, 16)[0]):

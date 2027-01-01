@@ -146,6 +146,10 @@ pub fn main() needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Clock, st
         std.sys.Stdio.eprintln("Cannot safely initialize guarded SQLite process identity")
         fail problem("Cannot safely initialize guarded SQLite process identity")
     }
+    if args.len()>0 && args[0]=="build-admission" {
+        std.sys.Stdio.write_out(admission_line(args))?
+        return
+    }
     if args.len()==1 && args[0]=="sqlite-policy" {
         if sql_ready != 1 {
             std.sys.Stdio.eprintln("Guarded SQLite process identity unavailable")

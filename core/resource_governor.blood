@@ -59,3 +59,149 @@ test "governor arithmetic rejects overflowing charge sums" {
     assert !resource_fits(maximum, maximum, 1, 0, 0, 0)
     assert !resource_fits(maximum, 1, 0, maximum, 0, 0)
 }
+
+/// A live job's resident charge has already left the host's available pool.
+/// Keep its remaining commitment, never transfer an overrun to another job.
+priv fn unspent(reserved: u64, resident: u64) -> u64 {
+    reserved.saturating_sub(resident)
+}
+
+/// Runtime protocol v2. All quantities are bytes except pressure, flags
+/// and slots. A partial/malformed frame must never become a zero commitment.
+/// Each row is [memory budget, footprint, resident credit, scratch budget,
+/// scratch bytes, APFS private credit, slot limit]. Credits are bracketed
+/// lower observations; only charge each commitment's remaining bytes.
+priv fn build_admission(frame: Vec<u64>) -> str {
+    if frame.len() < 14 || frame.len() > 28 || (frame.len() - 14) % 7 != 0 {
+        return "invalid"
+    }
+    let available = frame[0]
+    let pressure = frame[1]
+    let swap_growth = frame[2]
+    let free = frame[3]
+    let disk_floor = frame[4]
+    let memory = frame[5]
+    let scratch = frame[6]
+    let slots = frame[7]
+    let cores = frame[8]
+    let capacity = frame[9]
+    let retained = frame[10]
+    let physical = frame[11]
+    let compressor = frame[12]
+    let vm = frame[13]
+    if slots == 0 || slots > 2 || cores == 0 || capacity == 0 || capacity > 2147483648 ||
+       physical == 0 || available > physical || compressor > physical || vm > 1 ||
+       disk_floor < 40000000000 || memory < 67108864 || memory > 68719476736 ||
+       scratch < 1048576 || scratch > capacity { return "invalid" }
+    if pressure != 1 || swap_growth != 0 { return "pressure" }
+    let limit = std.num.min(slots, std.num.max(1, cores / 2))
+    // On a VM start wired memory can grow before pressure changes. The
+    // current footprint has already reduced available RAM; leave an extra
+    // 512 MiB for future growth only. High compression with little headroom
+    // also serializes builds even when the hypervisor isn't recognized.
+    if vm == 1 || (compressor >= physical / 4 && available < physical / 4) {
+        limit = 1
+    }
+    let unmanaged: u64 = if vm == 1 { 805306368 } else { 268435456 }
+    let held_memory: u64 = 0
+    let held_disk: u64 = 0
+    let allocated: u64 = 0
+    let jobs = (frame.len() - 14) / 7
+    for i in 0..jobs {
+        let j = 14 + 7 * i
+        let ram = frame[j]
+        let used = frame[j + 1]
+        let credit = frame[j + 2]
+        let disk = frame[j + 3]
+        let actual = frame[j + 4]
+        let private_bytes = frame[j + 5]
+        let maximum = frame[j + 6]
+        if ram < 67108864 || ram > 68719476736 || disk < 1048576 || disk > capacity ||
+           credit > used || private_bytes > actual || maximum == 0 || maximum > 2 {
+            return "invalid"
+        }
+        if used > ram || actual > disk { return "overrun" }
+        limit = std.num.min(limit, maximum)
+        held_memory += unspent(ram, credit)
+        held_disk += unspent(disk, private_bytes)
+        allocated += disk
+    }
+    if jobs >= limit { return "slots" }
+    if !resource_fits(available, 805306368, unmanaged, held_memory, memory, 0) {
+        return "memory"
+    }
+    if !resource_fits(capacity, retained, 0, allocated, scratch, 65536) { return "scratch" }
+    if !resource_fits(free, disk_floor, 134217728, held_disk, scratch, 65536) { return "disk" }
+    "admit"
+}
+
+priv fn admission_line(args: Vec<str>) -> str {
+    if args.len() > 29 { return "invalid\n" }
+    let frame: Vec<u64> = []
+    for i in 1..args.len() {
+        let value: Option<u64> = try std.num.parse_u64(args[i])
+        let .Some(number) = value else { return "invalid\n" }
+        if "$number" != args[i] { return "invalid\n" }
+        frame.push(number)
+    }
+    "${build_admission(frame)}\n"
+}
+
+test "launch counts only unspent resident and private disk bytes" {
+    // 1 GiB headroom, 256 MiB left on a 1 GiB reservation, 512 MiB request.
+    let row: Vec<u64> = [1879048192,1,0,40939655168,40000000000,536870912,
+        536870912,2,8,2147483648,0,17179869184,0,0,1073741824,805306368,805306368,
+        1073741824,805306368,805306368,2]
+    assert build_admission(row) == "admit"
+    row[0] -= 1
+    assert build_admission(row) == "memory"
+    row[0] += 1
+    row[16] = 0
+    assert build_admission(row) == "memory"
+    row[16] = 805306368
+    row[19] = 0
+    assert build_admission(row) == "disk"
+    row[19] = 805306368
+    row[20] = 1
+    assert build_admission(row) == "slots"
+    row[15] = 1073741825
+    assert build_admission(row) == "overrun"
+}
+
+test "launch holds pressure, swap churn, invalid frames and retained scratch" {
+    let row: Vec<u64> = [4294967296,1,0,50000000000,40000000000,1073741824,
+        536870912,2,8,2147483648,0,17179869184,0,0]
+    assert build_admission(row) == "admit"
+    row[1] = 2
+    assert build_admission(row) == "pressure"
+    row[1] = 1
+    row[2] = 1
+    assert build_admission(row) == "pressure"
+    row[2] = 0
+    row[10] = std.u64.MAX
+    assert build_admission(row) == "scratch"
+    row[5] = 0
+    assert build_admission(row) == "invalid"
+    assert admission_line(["build-admission","-1"]) == "invalid\n"
+    assert admission_line(["build-admission","18446744073709551616"]) == "invalid\n"
+}
+
+test "VM headroom covers future growth and compression limits overlap" {
+    let frame: Vec<u64> = [2684354560,1,0,50000000000,40000000000,1073741824,
+        536870912,2,8,2147483648,0,17179869184,0,1]
+    assert build_admission(frame) == "admit"
+    frame[0] -= 1
+    assert build_admission(frame) == "memory"
+    frame[0] = 4294967296
+    for v in [1073741824u64,0,0,536870912,0,0,2] {
+        frame.push(v)
+    }
+    assert build_admission(frame) == "slots"
+    frame[13] = 0
+    frame[12] = 4294967296
+    assert build_admission(frame) == "admit"
+    frame[0] -= 1
+    assert build_admission(frame) == "slots"
+    frame[13] = 2
+    assert build_admission(frame) == "invalid"
+}

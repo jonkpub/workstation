@@ -23,6 +23,13 @@ cd "$work/${1%.tar.gz}"
 bin/workspace setup --prebuilt
 test ! -e "$HOME/.local"
 bin/workspace setup --prebuilt --apply
+if [[ $(uname -sm) == 'Darwin arm64' ]]; then
+  # Exercise the packaged observation library without launching a workload
+  # or needing any particular amount of free space on the runner.
+  [[ $(workspace run --reap) == '{"live": 0, "retained_bytes": 0}' ]]
+  test ! -e "$HOME/Library/Caches/org.jonkpub.workstation"
+  test ! -e "$HOME/.local/state/workstation-scratch-admission-v1"
+fi
 workspace configs --json >/dev/null
 bin/workspace-query summary >/dev/null
 python3 -I tests/reveal-service.py
