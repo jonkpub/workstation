@@ -35,6 +35,7 @@ class Usage:
 HEX = r"[0-9a-f]{64}"
 COHORT = r"db/(?:k2-cache(?:/selected-build|/build)?|k2-tests/(?:bundle/)?cohort)"
 STORE = r"(?:HEAD|journal|owner|owner\.info|objects|backing\.seal)"
+RUN_LOCK = re.compile(rf"db/run/(?:cursor-build|{HEX})\.lock")
 GENERATED = re.compile("|".join([
     rf"tmp/blood-publish-{private.UID}/lock\.[0-9a-f]{{16}}",
     rf"tmp/\.bun-{private.UID}-[0-9a-f]{{16}}\.dylib",
@@ -80,8 +81,11 @@ GENERATED = re.compile("|".join([
 ]))
 
 
-def disposable(parts):
-    return GENERATED.fullmatch("/".join(parts)) is not None
+def disposable(parts, *, size=None):
+    name = "/".join(parts)
+    # A standalone `blood run` leaves two zero-byte locks next to its
+    # cached executable. Never infer that a populated lock is disposable.
+    return GENERATED.fullmatch(name) is not None or (size == 0 and RUN_LOCK.fullmatch(name) is not None)
 
 
 def same(parent, name, fd):
@@ -182,7 +186,7 @@ def inventory(work, roots, budget, *, remove=False, quick=False, saved=None):
                 continue
             if quick:
                 continue
-            known = disposable(parts)
+            known = disposable(parts, size=st.st_size)
             with private.regular(fd, name) as item:
                 require(signature(st) == signature(os.fstat(item)), "scratch file changed")
                 if saved and parts in saved:

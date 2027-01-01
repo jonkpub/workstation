@@ -73,6 +73,17 @@ class PlannerTests(unittest.TestCase):
                      f"cache/blood/objs/o{digest}.o", f"tmp/.bun-{os.geteuid()}-{digest[:16]}.dylib"):
             self.assertTrue(jobs.disposable(tuple(name.split("/"))), name)
 
+    def test_only_empty_generated_run_locks_are_disposable(self):
+        key = "a" * 64
+        for name in ("cursor-build.lock", key + ".lock"):
+            parts = ("db", "run", name)
+            self.assertTrue(jobs.disposable(parts, size=0))
+            self.assertFalse(jobs.disposable(parts))
+            self.assertFalse(jobs.disposable(parts, size=1))
+            self.assertFalse(jobs.disposable(("tmp", "run", name), size=0))
+        for name in ("save.lock", key[1:] + ".lock", key + ".lock.bak", "cursor-build"):
+            self.assertFalse(jobs.disposable(("db", "run", name), size=0))
+
     def test_standalone_cache_names_are_exact(self):
         key = "c" * 64
         for name in ("db/k2-staged-checkout", "db/k2-cache/staged-sites",
@@ -422,6 +433,22 @@ Path('output').write_text('deliverable')
         self.assertEqual((self.home / "output").read_text(), "deliverable")
         self.assertEqual(next(self.home.glob(".local/state/workstation/build-reports/*/*.json")).read_text(),
                          "report")
+
+    def test_run_locks_with_data_hold_the_whole_job(self):
+        code = """
+import os
+from pathlib import Path
+run = Path(os.environ['BLOOD_DB']) / 'run'
+run.mkdir()
+(run / ('a'*64 + '.lock')).touch()
+(run / 'cursor-build.lock').write_bytes(DATA)
+"""
+        self.finished(self.spawn(code=code.replace("DATA", "b''")))
+        self.assertEqual(list(self.scratch.iterdir()), [])
+        self.finished(self.spawn(code=code.replace("DATA", "b'keep'")))
+        work = next(self.scratch.iterdir()) / "work/db/run"
+        self.assertEqual((work / "cursor-build.lock").read_bytes(), b"keep")
+        self.assertTrue((work / ("a"*64 + ".lock")).is_file())
 
     def test_standalone_job_retires_generated_data_and_preserves_history(self):
         code = """
