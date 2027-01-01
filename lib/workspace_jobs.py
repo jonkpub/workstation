@@ -33,24 +33,34 @@ class Usage:
 # Recognize generated files by their complete relative name. A directory
 # called "k2-cache" or "opencode" is never sufficient permission to prune.
 HEX = r"[0-9a-f]{64}"
-COHORT = r"db/(?:k2-cache(?:/selected-build|/build)?|k2-tests/cohort)"
+COHORT = r"db/(?:k2-cache(?:/selected-build|/build)?|k2-tests/(?:bundle/)?cohort)"
+STORE = r"(?:HEAD|journal|owner|owner\.info|objects|backing\.seal)"
 GENERATED = re.compile("|".join([
     rf"tmp/blood-publish-{private.UID}/lock\.[0-9a-f]{{16}}",
     rf"tmp/\.bun-{private.UID}-[0-9a-f]{{16}}\.dylib",
     r"tmp/(?:opencode/)?[A-Za-z0-9_-][A-Za-z0-9._-]*\.tmp",
     r"db/test-runs/(?:run|timings)\.lock",
     r"db/(?:k2\.init|k2-test|k2-staged-checkout|\.prune)\.lock",
-    r"db/k2/(?:HEAD|journal|owner|owner\.info|objects|backing\.seal)",
+    rf"db/k2/{STORE}",
+    # Standalone check, test and build commands can end before the next
+    # invocation compacts the staged checkout into the main cache.
+    r"db/k2-staged-checkout",
+    r"db/k2-cache/staged-(?:catalog|sites|checkout\.(?:index|pack))",
+    r"db/k2-cache/evidence(?:-base|-pin)?",
+    r"db/k2-cache/build/(?:selection\.index|checkout\.(?:index|pack)|sites|sources\.stat|cursor\.init\.lock)",
+    rf"db/k2-cache/build/cursor/{STORE}",
     rf"db/(?:ffi-symbols|k2-lint-cache|k2-runs|run)/{HEX}",
     rf"db/k2-verdicts/(?:[0-9a-f]{{2}}|native-memo)/{HEX}",
     r"db/k2-runs/revocation(?:\.lock)?",
     rf"{COHORT}/(?:HEAD|cache\.lock|intern\.a|memo\.a)",
     rf"{COHORT}/close-cache/(?:close-cache\.lock|[bckmntu]-{HEX}(?:-[0-9]+)?(?:-{HEX})?\.bin)",
-    rf"db/k2-cache/presentations-v2/{HEX}",
+    r"db/k2-tests/cohort/spare/(?:intern|memo)\.a",
+    rf"db/k2-cache/(?:build/)?presentations-v2/{HEX}",
     r"db/k2-cache/(?:accepted-catalog|build\.lock|checkout-(?:root|store)\.main|"
     r"checkout\.(?:index|pack)|sites|sources\.stat)",
     rf"db/k2-objects/(?:c{HEX}\.(?:d|o|o\.d|o\.rcpt)|finished/{HEX}|plan-stamps-{HEX}\.v5)",
-    r"db/k2-objects/(?:buf-facts-[0-9a-f]{16}\.v1|scan-table\.v24\.release|"
+    rf"db/k2-objects/entry-unit-{HEX}\.v3",
+    r"db/k2-objects/(?:buf-facts-[0-9a-f]{16}\.v1|scan-table\.v24(?:\.release)?|"
     r"shard-history-[0-9a-f]{16}-[0-9a-f]{16}\.v3)",
     rf"db/k2-objects/dev-provider/(?:objects/{HEX}\.o(?:\.digest)?|{HEX}(?:\.jobs)?\.lock|"
     rf"{HEX}/(?:receipt|libblood_rt_dev\.dylib))",
@@ -64,7 +74,8 @@ GENERATED = re.compile("|".join([
     rf"cache/blood/toolchain/derived/clang-wasm32\.v1-{HEX}\.cache",
     rf"cache/blood/objs/(?:\.(?:gate|lease)\.lock|[oc]{HEX}\.o(?:\.rcpt)?)",
     rf"cache/blood/toolchain/(?:k2-cc/{HEX}|std-archive/libblood_std-{HEX}\.a)",
-    r"cache/blood/toolchain/derived/(?:cc-identity\.v6\.cache|darwin-ld-(?:path|shim-0)\.blake3|"
+    rf"cache/blood/toolchain/std-archive/std-archive-{HEX}\.v2\.memo",
+    r"cache/blood/toolchain/derived/(?:cc-identity\.v[56]\.cache|darwin-ld-(?:path|shim-0)\.blake3|"
     r"darwin-ld\.v3-aarch64-apple-darwin\.cache)",
 ]))
 

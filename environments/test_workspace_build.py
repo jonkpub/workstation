@@ -73,6 +73,26 @@ class PlannerTests(unittest.TestCase):
                      f"cache/blood/objs/o{digest}.o", f"tmp/.bun-{os.geteuid()}-{digest[:16]}.dylib"):
             self.assertTrue(jobs.disposable(tuple(name.split("/"))), name)
 
+    def test_standalone_cache_names_are_exact(self):
+        key = "c" * 64
+        for name in ("db/k2-staged-checkout", "db/k2-cache/staged-sites",
+                     "cache/blood/toolchain/derived/cc-identity.v5.cache",
+                     f"cache/blood/toolchain/std-archive/std-archive-{key}.v2.memo",
+                     "db/k2-cache/staged-checkout.index", "db/k2-cache/staged-catalog",
+                     "db/k2-cache/staged-checkout.pack", "db/k2-cache/evidence-pin",
+                     "db/k2-cache/build/cursor/objects", "db/k2-cache/build/selection.index",
+                     f"db/k2-cache/build/presentations-v2/{key}", f"db/k2-objects/entry-unit-{key}.v3",
+                     "db/k2-tests/cohort/spare/intern.a", "db/k2-tests/bundle/cohort/memo.a",
+                     f"db/k2-tests/bundle/cohort/close-cache/n-{key}-4-{key}.bin"):
+            self.assertTrue(jobs.disposable(tuple(name.split("/"))), name)
+            for near in (name + ".bak", name + "/result.log", "home/" + name):
+                self.assertFalse(jobs.disposable(tuple(near.split("/"))), near)
+        for name in ("db/k2-cache/build/cursor/source.blood", "db/k2-cache/evidence.txt",
+                     "cache/blood/toolchain/derived/cc-identity.v7.cache",
+                     "db/k2-cache/staged-source", "db/k2-tests/bundle/cohort/save.a",
+                     "db/k2-tests/cohort/spare/project.a", "db/k2-objects/entry-unit-note.v3"):
+            self.assertFalse(jobs.disposable(tuple(name.split("/"))), name)
+
     @unittest.skipUnless(mac.PLANNER.is_file(), "run bin/build-core first")
     def test_host_pressure_swap_growth_and_remaining_memory(self):
         first = normal()
@@ -402,6 +422,23 @@ Path('output').write_text('deliverable')
         self.assertEqual((self.home / "output").read_text(), "deliverable")
         self.assertEqual(next(self.home.glob(".local/state/workstation/build-reports/*/*.json")).read_text(),
                          "report")
+
+    def test_standalone_job_retires_generated_data_and_preserves_history(self):
+        code = """
+import os
+from pathlib import Path
+db = Path(os.environ['BLOOD_DB'])
+for name in ('k2-staged-checkout', 'k2-cache/staged-checkout.pack',
+             'k2-cache/build/cursor/journal', 'k2-tests/bundle/cohort/memo.a',
+             'k2-cache/build/selection.index', 'test-runs/run-000001.json'):
+    f = db / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(b'{}')
+"""
+        self.finished(self.spawn(code=code))
+        self.assertEqual(list(self.scratch.iterdir()), [])
+        reports = self.home / ".local/state/workstation/build-reports"
+        self.assertEqual(next(reports.glob("*/run-000001.json")).read_bytes(), b"{}")
 
     def test_opencode_client_library_is_temporary_and_log_survives(self):
         for i in range(2):
