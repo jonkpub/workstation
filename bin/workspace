@@ -4,6 +4,21 @@ emulate -LR zsh
 setopt errexit nounset pipefail
 command_name="${1:-setup}"
 if (( $# )); then shift; fi
+if [[ "$command_name" == run ]]; then
+  [[ "$OSTYPE" == darwin* ]] || { print -u2 'Managed execution requires macOS.'; exit 2; }
+  # No resolving the launcher symlink or user paths before native policy.
+  # -I -S -B suppress site startup, user imports and bytecode writes.
+  exec python3 -I -S -B -c '
+import ctypes, os, sys
+lib = ctypes.CDLL(None)
+if lib.setiopolicy_np(3, 0, 1) or lib.getiopolicy_np(3, 0) != 1:
+    sys.exit("Managed build held: no verified no-materialization policy.")
+root = os.path.dirname(os.path.dirname(os.path.realpath(sys.argv.pop(1))))
+sys.path.insert(0, os.path.join(root, "lib"))
+import workspace_build
+sys.exit(workspace_build.main())
+' "$0" "$@"
+fi
 # Darwin dataless intermediate directories can hydrate even on stat/getattrlist.
 # Dispatch storage commands BEFORE checkout resolution or any host Python/Git.
 # Only shell builtins and lexical HOME are used; a symlink launcher is not probed.
@@ -105,6 +120,8 @@ workspace setup [--apply] [--unlink] [--daily] [--host|--prebuilt] [--sync] [--s
 workspace integrations | updates [--detail] | dashboard [--tab config] | sync
 workspace health [--text | --dependencies | --cloud-index | --rollback | --sample COUNT | --interval SECONDS]
 workspace awake [--display] -- COMMAND [ARG...]
+workspace run [--memory-mib N] [--scratch-mib N] [--min-free-gb N] [--max-jobs 1|2] [--wait-seconds N] [--isolated-home] [--verbose] -- COMMAND [ARG...] (macOS)
+workspace run --reap
 workspace reveal [--text] [--items|--folders] PATH... | --listen
 workspace cloud-plan ABSOLUTE_PROJECT AREA   (macOS, preview only)
 workspace archive create|extract ABSOLUTE_SOURCE [--apply --expect DIGEST]

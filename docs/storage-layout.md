@@ -268,9 +268,8 @@ inspection. The existing stage-two cooperative same-UID threat boundary
 still applies; deliberate tampering with both copies is not a security
 boundary. No automatic deletion, process termination, release or recovery.
 
-The private pure Blood reference in `core/resource_governor.blood` has
-native test vectors for the same arithmetic, not a second runtime authority
-or a production planner entrypoint. The bootstrapping host Python
+The Linux policy in `core/resource_governor.blood` has native test
+vectors for the same arithmetic. The bootstrapping host Python
 adapter is necessary before a Blood compiler/runtime exists; it validates
 kernel observations and holds the private ledger lock. No compiler is
 executed by the admission command. A future reviewed startup adapter must
@@ -282,13 +281,124 @@ Blood DB. A kernel-level cgroup limit and supported filesystem quota or
 sandbox would be separate enforcement mechanisms; this patch configures
 neither and does not remove existing build/cache/swap data.
 
-On macOS even this stage is **held**, including apply, before resolving
-the launcher or probing any paths. A later dedicated native adapter must
-set and read back the process no-materialization policy, validate its
-allocator/owner/lock and APFS mount behavior in an authorized disposable
-fixture, preserve active/rollback state and demonstrate exact byte/reservation
-accounting without hydration. No claim is made that this change reduces
-actual Mac disk use.
+On macOS `workspace storage stage` remains **held**, including apply,
+before resolving the launcher or probing any paths. The separate
+`workspace run` entrypoint below uses a native adapter and the Blood
+planner for foreground jobs only.
+
+## Managed foreground builds on Apple Silicon
+
+`workspace run` is the opt-in launch path. Bootstrap a reviewed kit once
+with `bin/build-core` or use a matching prebuilt package. Keep the planner,
+native library and launcher from the same revision. Use a trusted checkout,
+tool PATH and physical home on local writable APFS.
+
+```sh
+bin/build-core --managed --isolated-home --verbose
+bin/workspace run --memory-mib 1024 --scratch-mib 768 --wait-seconds 120 -- make check
+bin/workspace run --reap
+```
+
+In an agent's shell, wrap the **build command** with `workspace run`. A
+running OpenCode service, an existing VM, or a compiler outside that call
+remains unmanaged. Start all cooperating launchers from the same real HOME.
+For benchmark homes use `--isolated-home` on the launcher; setting HOME
+before the launcher creates a separate authority and defeats coordination.
+Nested launches fail. Use a foreground command that stays in its process
+group. Detached processes, unrelated writers and deliberate same-user
+tampering are outside this protocol.
+
+### What admission enforces
+
+* A single exclusive admission lock serializes the check, reservation and
+  permission to exec. A new session waits on a pipe until the parent has
+  published and re-read its registration and passed a second check.
+  A closed pipe without permission leaves the command unexecuted.
+* The native adapter sets and verifies the Darwin no-materialization
+  policy, reads kernel pressure, swap usage and swapout counters, and
+  measures process groups. The Blood `build-admission` planner holds on
+  pressure, swap growth, insufficient capacity, overspent reservations or
+  occupied slots. Missing or stale observations cannot authorize execution.
+  The launcher retries transient holds for up to 120 seconds by default;
+  use `--wait-seconds 0` for one attempt.
+* At most two managed jobs run per authority. `--max-jobs 1` requests
+  exclusive admission. A running job's stricter limit or disk floor applies
+  to new requests. Host memory headroom is 1 GiB. Recognized same-user VM
+  helpers (Apple Virtualization, vfkit, QEMU, VMware, Parallels or VirtualBox)
+  or an unreadable live process name reduce the pool to one job and reserve
+  another 512 MiB for possible growth. The probe returns only a flag. The
+  VM's current footprint already affects available memory. Builds also
+  serialize when the compressor occupies at least a quarter of physical RAM
+  and available RAM is below a quarter. These conservative heuristics
+  cannot prevent an external VM starting after admission.
+  Available RAM is estimated
+  from free pages (including speculative pages) and file-backed pages
+  bounded by inactive pages, excluding wired and compressor occupancy.
+  An active group's outstanding charge is its reservation less the lower
+  bracketed estimate of resident footprint, capped per process by RSS.
+  Full footprint is checked for overrun. Swap adds no capacity.
+* The defaults are 1,024 MiB RAM and 768 MiB scratch per job, 2 GiB
+  aggregate scratch including retained jobs, and a 100 GB free-space floor.
+  `--min-free-gb` permits an explicitly smaller floor (minimum 40) only
+  while already below 100 GB. Admission also reserves 128 MiB for other
+  disk writers and 64 KiB overhead. Charge live reservations in full
+  against the scratch cap. Against filesystem free space subtract only
+  outstanding bytes: give credit for APFS-private allocation already
+  consumed, never the apparent size of a shared clone. Scratch usage
+  charges the greater of file length and allocated bytes per file.
+* These are **launch gates**. The supervisor samples the process group and
+  scratch while it runs. `--verbose` reports sampled peaks, the maximum
+  live write counter and observation gaps. Short spikes can be missed.
+  Each child requests one to three Blood workers based on physical cores
+  and up to six shared jobserver slots, plus conservative Make, CMake,
+  Cargo, Go and OpenMP settings. Tools may ignore them or
+  launch additional helpers. There is no kernel RAM cap, filesystem quota,
+  sandbox or eviction of running work. External outputs and writes that
+  bypass the designated paths still need their own budgets.
+
+A timeout or observed budget overrun of an otherwise successful command
+returns 75. Check diagnostics before retrying: an overrun can leave usable
+outputs. A launched command's failure status takes precedence over a
+sampled overrun. Explicit cancellation is forwarded to that child group.
+A permanent safety check failure stops the launcher for review.
+
+### Ownership, cleanup and rollback
+
+The existing private authority under `~/.local/state/workstation-scratch-admission-v1`
+binds the lock, ledger and cache to their APFS volume UUIDs and inodes.
+Each job owns one `lease-…/work` under
+`~/Library/Caches/org.jonkpub.workstation/scratch/`. `TMPDIR`, `TMP`, `TEMP`,
+`XDG_CACHE_HOME`, `BLOOD_CACHE_DIR` and `BLOOD_DB` point into it.
+`--isolated-home` also redirects HOME and XDG config, state and data.
+Keep sources and intended outputs in the checkout or another durable
+location. Use the separate Blood provider's `with-blood --verified` inside
+the gate for a compatible shared compiler. Never share a writable Blood DB.
+
+Normal exit, another launch or `--reap` checks boot, group identity and
+the inherited directory lock. After supervisor death a surviving group
+keeps its reservation. A prior boot's process IDs cannot prove liveness
+on this boot. Only an inactive, bound job can receive an append-only
+terminal record. A later reap can resume interrupted cleanup. Partial
+publication, unexpected entries, broken identity or unverified state hold
+for inspection; never reset the authority to bypass them.
+
+Cleanup recognizes specific generated compiler files, job-local temporary
+files and Bun's extracted library. It saves matching Blood test reports
+and the isolated OpenCode log (up to 1 MiB each) under
+`~/.local/state/workstation/build-reports/LEASE_ID/` and verifies the
+bytes. Unknown material, Git metadata and links prevent automatic pruning.
+Review retained bytes privately. After saving any unique files elsewhere,
+an explicit `--reap` can retry retained stages. All identity and content
+checks still apply; an ordinary launch leaves those stages in place.
+Receipts and preserved reports grow
+separately from scratch; no history is silently rotated. `--reap` prints
+the live job count and retained scratch charge. It never scans global temp,
+personal caches, old installs or swap.
+
+For rollback, stop submitting managed jobs, let active work finish, and
+use the same kit to reap and inspect retained material. Resume the previous
+ordinary build command. Keep both the matching kit and private authority
+for recovery. No installation, service or boot setting changes.
 
 ## Proposed quota and cleanup policy
 
@@ -329,8 +439,8 @@ enforcement that is not present.
    Later migrate the standalone Blood/Thorn and host builds behind the
    contract, reusing exact compatible external tools where appropriate.
    Package installed dependencies and test actual setup without checkout
-   build trees. Actual job monitoring, recovery/release and bounded GC
-   need separate reviewed implementations.
+   build trees. The Apple Silicon foreground launcher exercises monitoring
+   and release for its own jobs. Linux launch and general GC remain separate.
 3. Publish a new generation beside the active legacy installation with
    explicit plan/apply and rollback. Verify fresh-home integration twice,
    CLI parity, state preservation and independent startup, then explicitly
@@ -356,6 +466,6 @@ archives, interrupted publication, missing dependencies, rollback, unchanged
 private state and absence of repo-generated output. The fixtures exercise the read-only contract, Linux metadata bounds and
 local Git admission, fake Darwin lexical dispatch with no external tools,
 strict schemas, empty reservation/ledger/identity races, and synthetic
-resource-pressure observation. No actual provider fixture, install,
-runtime relocation, service restart, workload launch or quota enforcement
-is exercised.
+resource-pressure observation. The Apple Silicon tests also exercise
+real process groups and APFS in disposable homes, with controlled capacity
+observations. No service restart, runtime migration or OS quota is exercised.
